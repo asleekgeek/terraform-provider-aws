@@ -1,226 +1,340 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package ram
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
-	"strings"
 	"time"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/ram"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ram"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/ram/types"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/id"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/create"
+	"github.com/hashicorp/terraform-provider-aws/internal/enum"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
+	"github.com/hashicorp/terraform-provider-aws/internal/flex"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	inttypes "github.com/hashicorp/terraform-provider-aws/internal/types"
+	"github.com/hashicorp/terraform-provider-aws/internal/verify"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-// @SDKResource("aws_ram_resource_association")
-func ResourceResourceAssociation() *schema.Resource {
+const (
+	resourceAssociationResourceIDPartCount = 2
+)
+
+// @SDKResource("aws_ram_resource_association", name="Resource Association")
+// @IdentityAttribute("resource_share_arn")
+// @IdentityAttribute("resource_arn")
+// @ImportIDHandler("resourceAssociationImportID")
+// @Testing(existsType="github.com/aws/aws-sdk-go-v2/service/ram/types;awstypes;awstypes.ResourceShareAssociation")
+// @Testing(preCheck="github.com/hashicorp/terraform-provider-aws/internal/acctest;acctest.PreCheckRAMSharingWithOrganizationEnabled")
+// @Testing(preIdentityVersion="v6.67.0")
+func resourceResourceAssociation() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceResourceAssociationCreate,
 		ReadWithoutTimeout:   resourceResourceAssociationRead,
 		DeleteWithoutTimeout: resourceResourceAssociationDelete,
 
-		Importer: &schema.ResourceImporter{
-			StateContext: schema.ImportStatePassthroughContext,
-		},
-
-		Schema: map[string]*schema.Schema{
-			"resource_arn": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-
-			"resource_share_arn": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrResourceARN: {
+					Type:         schema.TypeString,
+					Required:     true,
+					ForceNew:     true,
+					ValidateFunc: verify.ValidARN,
+				},
+				"resource_share_arn": {
+					Type:         schema.TypeString,
+					Required:     true,
+					ForceNew:     true,
+					ValidateFunc: verify.ValidARN,
+				},
+			}
 		},
 	}
 }
 
-func resourceResourceAssociationCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceResourceAssociationCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).RAMConn(ctx)
-	resourceARN := d.Get("resource_arn").(string)
-	resourceShareARN := d.Get("resource_share_arn").(string)
+	conn := meta.(*conns.AWSClient).RAMClient(ctx)
 
-	input := &ram.AssociateResourceShareInput{
-		ClientToken:      aws.String(id.UniqueId()),
-		ResourceArns:     aws.StringSlice([]string{resourceARN}),
-		ResourceShareArn: aws.String(resourceShareARN),
-	}
-
-	log.Printf("[DEBUG] Associating RAM Resource Share: %s", input)
-	_, err := conn.AssociateResourceShareWithContext(ctx, input)
+	resourceShareARN, resourceARN := d.Get("resource_share_arn").(string), d.Get(names.AttrResourceARN).(string)
+	id, err := flex.FlattenResourceId([]string{resourceShareARN, resourceARN}, resourceAssociationResourceIDPartCount, false)
 	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "associating RAM Resource Share: %s", err)
+		return sdkdiag.AppendFromErr(diags, err)
 	}
 
-	d.SetId(fmt.Sprintf("%s,%s", resourceShareARN, resourceARN))
+	_, err = findResourceAssociationByTwoPartKey(ctx, conn, resourceShareARN, resourceARN)
 
-	if err := waitForResourceShareResourceAssociation(ctx, conn, resourceShareARN, resourceARN); err != nil {
-		return sdkdiag.AppendErrorf(diags, "waiting for RAM Resource Share (%s) Resource Association (%s): %s", resourceShareARN, resourceARN, err)
+	switch {
+	case err == nil:
+		return sdkdiag.AppendFromErr(diags, fmt.Errorf("RAM Resource Association (%s) already exists", id))
+	case retry.NotFound(err):
+		break
+	default:
+		return sdkdiag.AppendErrorf(diags, "reading RAM Resource Association: %s", err)
 	}
+
+	if err := createResourceShareResourceAssociation(ctx, conn, resourceShareARN, resourceARN); err != nil {
+		return sdkdiag.AppendFromErr(diags, err)
+	}
+
+	d.SetId(id)
 
 	return append(diags, resourceResourceAssociationRead(ctx, d, meta)...)
 }
 
-func resourceResourceAssociationRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceResourceAssociationRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).RAMConn(ctx)
+	conn := meta.(*conns.AWSClient).RAMClient(ctx)
 
-	resourceShareARN, resourceARN, err := DecodeResourceAssociationID(d.Id())
+	parts, err := flex.ExpandResourceId(d.Id(), resourceAssociationResourceIDPartCount, false)
 	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "reading RAM Resource Share Resource Association (%s): %s", d.Id(), err)
+		return sdkdiag.AppendFromErr(diags, err)
 	}
 
-	resourceShareAssociation, err := GetResourceShareAssociation(ctx, conn, resourceShareARN, resourceARN)
-	if !d.IsNewResource() && tfresource.NotFound(err) {
-		log.Printf("[WARN] RAM Resource Share (%s) Resource Association (%s) not found, removing from state", resourceShareARN, resourceARN)
-		d.SetId("")
-		return diags
-	}
-	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "reading RAM Resource Share Resource Association (%s): %s", d.Id(), err)
-	}
+	resourceShareARN, resourceARN := parts[0], parts[1]
 
-	if !d.IsNewResource() && aws.StringValue(resourceShareAssociation.Status) != ram.ResourceShareAssociationStatusAssociated {
-		log.Printf("[WARN] RAM Resource Share (%s) Resource Association (%s) not associated, removing from state", resourceShareARN, resourceARN)
+	resourceAssociation, err := findResourceAssociationByTwoPartKey(ctx, conn, resourceShareARN, resourceARN)
+
+	if !d.IsNewResource() && retry.NotFound(err) {
+		log.Printf("[WARN] RAM Resource Association %s not found, removing from state", d.Id())
 		d.SetId("")
 		return diags
 	}
 
-	d.Set("resource_arn", resourceARN)
-	d.Set("resource_share_arn", resourceShareARN)
+	if err != nil {
+		return sdkdiag.AppendErrorf(diags, "reading RAM Resource Association (%s): %s", d.Id(), err)
+	}
+
+	d.Set(names.AttrResourceARN, resourceAssociation.AssociatedEntity)
+	d.Set("resource_share_arn", resourceAssociation.ResourceShareArn)
 
 	return diags
 }
 
-func resourceResourceAssociationDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceResourceAssociationDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).RAMConn(ctx)
+	conn := meta.(*conns.AWSClient).RAMClient(ctx)
 
-	resourceShareARN, resourceARN, err := DecodeResourceAssociationID(d.Id())
+	parts, err := flex.ExpandResourceId(d.Id(), resourceAssociationResourceIDPartCount, false)
 	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "deleting RAM Resource Share Resource Association (%s): %s", d.Id(), err)
+		return sdkdiag.AppendFromErr(diags, err)
 	}
 
-	input := &ram.DisassociateResourceShareInput{
-		ResourceArns:     aws.StringSlice([]string{resourceARN}),
+	resourceShareARN, resourceARN := parts[0], parts[1]
+
+	log.Printf("[DEBUG] Deleting RAM Resource Association: %s", d.Id())
+	if err := deleteResourceShareResourceAssociation(ctx, conn, resourceShareARN, resourceARN); err != nil {
+		return sdkdiag.AppendFromErr(diags, err)
+	}
+
+	return diags
+}
+
+func createResourceShareResourceAssociation(ctx context.Context, conn *ram.Client, resourceShareARN, resourceARN string) error {
+	input := ram.AssociateResourceShareInput{
+		ClientToken:      aws.String(create.UniqueId(ctx)),
+		ResourceArns:     []string{resourceARN},
 		ResourceShareArn: aws.String(resourceShareARN),
 	}
 
-	log.Printf("[DEBUG] Disassociating RAM Resource Share: %s", input)
-	_, err = conn.DisassociateResourceShareWithContext(ctx, input)
+	_, err := conn.AssociateResourceShare(ctx, &input)
 
-	if tfawserr.ErrCodeEquals(err, ram.ErrCodeUnknownResourceException) {
-		return diags
+	if err != nil {
+		return fmt.Errorf("creating RAM Resource Share (%s) Resource (%s) Association: %w", resourceShareARN, resourceARN, err)
+	}
+
+	if _, err := waitResourceAssociationCreated(ctx, conn, resourceShareARN, resourceARN); err != nil {
+		return fmt.Errorf("waiting for RAM Resource Share (%s) Resource (%s) Association create: %w", resourceShareARN, resourceARN, err)
+	}
+
+	return nil
+}
+
+func deleteResourceShareResourceAssociation(ctx context.Context, conn *ram.Client, resourceShareARN, resourceARN string) error {
+	input := ram.DisassociateResourceShareInput{
+		ClientToken:      aws.String(create.UniqueId(ctx)),
+		ResourceArns:     []string{resourceARN},
+		ResourceShareArn: aws.String(resourceShareARN),
+	}
+
+	_, err := conn.DisassociateResourceShare(ctx, &input)
+
+	if errs.IsA[*awstypes.UnknownResourceException](err) {
+		return nil
 	}
 
 	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "deleting RAM Resource Share Resource Association (%s): %s", d.Id(), err)
+		return fmt.Errorf("deleting RAM Resource Share (%s) Resource (%s) Association: %w", resourceShareARN, resourceARN, err)
 	}
 
-	if err := WaitForResourceShareResourceDisassociation(ctx, conn, resourceShareARN, resourceARN); err != nil {
-		return sdkdiag.AppendErrorf(diags, "deleting RAM Resource Share Resource Association (%s): waiting for completion: %s", d.Id(), err)
+	if _, err := waitResourceAssociationDeleted(ctx, conn, resourceShareARN, resourceARN); err != nil {
+		return fmt.Errorf("waiting for RAM Resource Share (%s) Resource (%s) Association delete: %w", resourceShareARN, resourceARN, err)
 	}
 
-	return diags
+	return nil
 }
 
-func DecodeResourceAssociationID(id string) (string, string, error) {
-	idFormatErr := fmt.Errorf("unexpected format of ID (%s), expected SHARE,RESOURCE", id)
-
-	parts := strings.SplitN(id, ",", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return "", "", idFormatErr
-	}
-
-	return parts[0], parts[1], nil
-}
-
-func GetResourceShareAssociation(ctx context.Context, conn *ram.RAM, resourceShareARN, resourceARN string) (*ram.ResourceShareAssociation, error) {
-	input := &ram.GetResourceShareAssociationsInput{
-		AssociationType:   aws.String(ram.ResourceShareAssociationTypeResource),
+func findResourceAssociationByTwoPartKey(ctx context.Context, conn *ram.Client, resourceShareARN, resourceARN string) (*awstypes.ResourceShareAssociation, error) {
+	input := ram.GetResourceShareAssociationsInput{
+		AssociationType:   awstypes.ResourceShareAssociationTypeResource,
 		ResourceArn:       aws.String(resourceARN),
-		ResourceShareArns: aws.StringSlice([]string{resourceShareARN}),
+		ResourceShareArns: []string{resourceShareARN},
 	}
 
-	output, err := conn.GetResourceShareAssociationsWithContext(ctx, input)
-
-	if tfawserr.ErrCodeEquals(err, ram.ErrCodeUnknownResourceException) {
-		return nil, &retry.NotFoundError{
-			LastError:   err,
-			LastRequest: input,
-		}
-	}
+	output, err := findResourceShareAssociation(ctx, conn, &input)
 
 	if err != nil {
 		return nil, err
 	}
 
-	switch count := len(output.ResourceShareAssociations); count {
-	case 0:
-		return nil, tfresource.NewEmptyResultError(input)
-	case 1:
-		return output.ResourceShareAssociations[0], nil
-	default:
-		return nil, tfresource.NewTooManyResultsError(count, input)
+	if status := output.Status; status == awstypes.ResourceShareAssociationStatusDisassociated {
+		return nil, &retry.NotFoundError{
+			Message: string(status),
+		}
 	}
+
+	return output, nil
 }
 
-func resourceAssociationStateRefreshFunc(ctx context.Context, conn *ram.RAM, resourceShareARN, resourceARN string) retry.StateRefreshFunc {
-	return func() (interface{}, string, error) {
-		resourceShareAssociation, err := GetResourceShareAssociation(ctx, conn, resourceShareARN, resourceARN)
-		if tfresource.NotFound(err) {
-			return nil, ram.ResourceShareAssociationStatusDisassociated, nil
+func findResourceShareAssociation(ctx context.Context, conn *ram.Client, input *ram.GetResourceShareAssociationsInput) (*awstypes.ResourceShareAssociation, error) {
+	output, err := findResourceShareAssociations(ctx, conn, input)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return tfresource.AssertSingleValueResult(output)
+}
+
+func findResourceShareAssociations(ctx context.Context, conn *ram.Client, input *ram.GetResourceShareAssociationsInput) ([]awstypes.ResourceShareAssociation, error) {
+	var output []awstypes.ResourceShareAssociation
+
+	pages := ram.NewGetResourceShareAssociationsPaginator(conn, input)
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+
+		if errs.IsA[*awstypes.ResourceArnNotFoundException](err) || errs.IsA[*awstypes.UnknownResourceException](err) {
+			return nil, &retry.NotFoundError{
+				LastError: err,
+			}
 		}
+
+		if err != nil {
+			return nil, err
+		}
+
+		output = append(output, page.ResourceShareAssociations...)
+	}
+
+	return output, nil
+}
+
+func statusResourceAssociation(conn *ram.Client, resourceShareARN, resourceARN string) retry.StateRefreshFunc {
+	return func(ctx context.Context) (any, string, error) {
+		output, err := findResourceAssociationByTwoPartKey(ctx, conn, resourceShareARN, resourceARN)
+
+		if retry.NotFound(err) {
+			return nil, "", nil
+		}
+
 		if err != nil {
 			return nil, "", err
 		}
 
-		if aws.StringValue(resourceShareAssociation.Status) == ram.ResourceShareAssociationStatusFailed {
-			extendedErr := fmt.Errorf("association status message: %s", aws.StringValue(resourceShareAssociation.StatusMessage))
-			return resourceShareAssociation, aws.StringValue(resourceShareAssociation.Status), extendedErr
-		}
-
-		return resourceShareAssociation, aws.StringValue(resourceShareAssociation.Status), nil
+		return output, string(output.Status), nil
 	}
 }
 
-func waitForResourceShareResourceAssociation(ctx context.Context, conn *ram.RAM, resourceShareARN, resourceARN string) error {
+func waitResourceAssociationCreated(ctx context.Context, conn *ram.Client, resourceShareARN, resourceARN string) (*awstypes.ResourceShareAssociation, error) {
+	const (
+		timeout = 5 * time.Minute
+	)
+
 	stateConf := &retry.StateChangeConf{
-		Pending: []string{ram.ResourceShareAssociationStatusAssociating},
-		Target:  []string{ram.ResourceShareAssociationStatusAssociated},
-		Refresh: resourceAssociationStateRefreshFunc(ctx, conn, resourceShareARN, resourceARN),
-		Timeout: 5 * time.Minute,
+		Pending: enum.Slice(awstypes.ResourceShareAssociationStatusAssociating),
+		Target:  enum.Slice(awstypes.ResourceShareAssociationStatusAssociated),
+		Refresh: statusResourceAssociation(conn, resourceShareARN, resourceARN),
+		Timeout: timeout,
 	}
 
-	_, err := stateConf.WaitForStateContext(ctx)
+	outputRaw, err := stateConf.WaitForStateContext(ctx)
 
-	return err
+	if output, ok := outputRaw.(*awstypes.ResourceShareAssociation); ok {
+		retry.SetLastError(err, errors.New(aws.ToString(output.StatusMessage)))
+
+		return output, err
+	}
+
+	return nil, err
 }
 
-func WaitForResourceShareResourceDisassociation(ctx context.Context, conn *ram.RAM, resourceShareARN, resourceARN string) error {
+func waitResourceAssociationDeleted(ctx context.Context, conn *ram.Client, resourceShareARN, resourceARN string) (*awstypes.ResourceShareAssociation, error) { //nolint:unparam
+	const (
+		timeout = 5 * time.Minute
+	)
+
 	stateConf := &retry.StateChangeConf{
-		Pending: []string{ram.ResourceShareAssociationStatusAssociated, ram.ResourceShareAssociationStatusDisassociating},
-		Target:  []string{ram.ResourceShareAssociationStatusDisassociated},
-		Refresh: resourceAssociationStateRefreshFunc(ctx, conn, resourceShareARN, resourceARN),
-		Timeout: 5 * time.Minute,
+		Pending: enum.Slice(awstypes.ResourceShareAssociationStatusAssociated, awstypes.ResourceShareAssociationStatusDisassociating),
+		Target:  []string{},
+		Refresh: statusResourceAssociation(conn, resourceShareARN, resourceARN),
+		Timeout: timeout,
 	}
 
-	_, err := stateConf.WaitForStateContext(ctx)
+	outputRaw, err := stateConf.WaitForStateContext(ctx)
 
-	return err
+	if output, ok := outputRaw.(*awstypes.ResourceShareAssociation); ok {
+		retry.SetLastError(err, errors.New(aws.ToString(output.StatusMessage)))
+
+		return output, err
+	}
+
+	return nil, err
+}
+
+var _ inttypes.SDKv2ImportID = resourceAssociationImportID{}
+
+func createResourceAssociationResourceID(resourceShareARN, resourceARN string) string {
+	id, _ := flex.FlattenResourceId([]string{resourceShareARN, resourceARN}, resourceAssociationResourceIDPartCount, false)
+	return id
+}
+
+type resourceAssociationImportID struct{}
+
+func (resourceAssociationImportID) Create(d *schema.ResourceData) string {
+	return createResourceAssociationResourceID(
+		d.Get("resource_share_arn").(string),
+		d.Get(names.AttrResourceARN).(string),
+	)
+}
+
+func (resourceAssociationImportID) Parse(id string) (string, map[string]any, error) {
+	parts, err := flex.ExpandResourceId(
+		id,
+		resourceAssociationResourceIDPartCount,
+		false,
+	)
+	if err != nil {
+		return "", nil, err
+	}
+
+	result := map[string]any{
+		"resource_share_arn":  parts[0],
+		names.AttrResourceARN: parts[1],
+	}
+
+	return id, result, nil
 }

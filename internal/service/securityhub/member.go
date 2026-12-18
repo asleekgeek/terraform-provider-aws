@@ -1,5 +1,7 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package securityhub
 
@@ -9,83 +11,79 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/securityhub"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
-	multierror "github.com/hashicorp/go-multierror"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/securityhub"
+	"github.com/aws/aws-sdk-go-v2/service/securityhub/types"
+	"github.com/hashicorp/aws-sdk-go-base/v2/tfawserr"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
 	"github.com/hashicorp/terraform-provider-aws/internal/verify"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-const (
-	// Associated is the member status naming for regions that do not support Organizations
-	memberStatusAssociated = "Associated"
-	memberStatusInvited    = "Invited"
-	memberStatusEnabled    = "Enabled"
-	memberStatusResigned   = "Resigned"
-)
-
-// @SDKResource("aws_securityhub_member")
-func ResourceMember() *schema.Resource {
+// @SDKResource("aws_securityhub_member", name="Member")
+// @IdentityAttribute("member_account_id", resourceAttributeName="account_id")
+// @Testing(existsType="github.com/aws/aws-sdk-go-v2/service/securityhub/types;awstypes;awstypes.Member")
+// @Testing(serialize=true)
+// @Testing(preIdentityVersion="v6.42.0")
+// @Testing(generator=false)
+func resourceMember() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceMemberCreate,
 		ReadWithoutTimeout:   resourceMemberRead,
 		DeleteWithoutTimeout: resourceMemberDelete,
 
-		Importer: &schema.ResourceImporter{
-			StateContext: schema.ImportStatePassthroughContext,
-		},
-
-		Schema: map[string]*schema.Schema{
-			"account_id": {
-				Type:         schema.TypeString,
-				Required:     true,
-				ForceNew:     true,
-				ValidateFunc: verify.ValidAccountID,
-			},
-			"email": {
-				Type:     schema.TypeString,
-				Optional: true,
-				ForceNew: true,
-			},
-			"invite": {
-				Type:     schema.TypeBool,
-				Optional: true,
-				ForceNew: true,
-			},
-			"master_id": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"member_status": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrAccountID: {
+					Type:         schema.TypeString,
+					Required:     true,
+					ForceNew:     true,
+					ValidateFunc: verify.ValidAccountID,
+				},
+				names.AttrEmail: {
+					Type:     schema.TypeString,
+					Optional: true,
+					ForceNew: true,
+				},
+				"invite": {
+					Type:     schema.TypeBool,
+					Optional: true,
+					ForceNew: true,
+				},
+				"master_id": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"member_status": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+			}
 		},
 	}
 }
 
-func resourceMemberCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceMemberCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).SecurityHubConn(ctx)
+	conn := meta.(*conns.AWSClient).SecurityHubClient(ctx)
 
-	accountID := d.Get("account_id").(string)
-	input := &securityhub.CreateMembersInput{
-		AccountDetails: []*securityhub.AccountDetails{{
+	accountID := d.Get(names.AttrAccountID).(string)
+	input := securityhub.CreateMembersInput{
+		AccountDetails: []types.AccountDetails{{
 			AccountId: aws.String(accountID),
 		}},
 	}
 
-	if v, ok := d.GetOk("email"); ok {
+	if v, ok := d.GetOk(names.AttrEmail); ok {
 		input.AccountDetails[0].Email = aws.String(v.(string))
 	}
 
-	output, err := conn.CreateMembersWithContext(ctx, input)
+	output, err := conn.CreateMembers(ctx, &input)
 
 	if err == nil && output != nil {
 		err = unprocessedAccountsError(output.UnprocessedAccounts)
@@ -98,11 +96,11 @@ func resourceMemberCreate(ctx context.Context, d *schema.ResourceData, meta inte
 	d.SetId(accountID)
 
 	if d.Get("invite").(bool) {
-		input := &securityhub.InviteMembersInput{
-			AccountIds: aws.StringSlice([]string{d.Id()}),
+		input := securityhub.InviteMembersInput{
+			AccountIds: []string{d.Id()},
 		}
 
-		output, err := conn.InviteMembersWithContext(ctx, input)
+		output, err := conn.InviteMembers(ctx, &input)
 
 		if err == nil && output != nil {
 			err = unprocessedAccountsError(output.UnprocessedAccounts)
@@ -116,13 +114,13 @@ func resourceMemberCreate(ctx context.Context, d *schema.ResourceData, meta inte
 	return append(diags, resourceMemberRead(ctx, d, meta)...)
 }
 
-func resourceMemberRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceMemberRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).SecurityHubConn(ctx)
+	conn := meta.(*conns.AWSClient).SecurityHubClient(ctx)
 
-	member, err := FindMemberByAccountID(ctx, conn, d.Id())
+	member, err := findMemberByAccountID(ctx, conn, d.Id())
 
-	if !d.IsNewResource() && tfresource.NotFound(err) {
+	if !d.IsNewResource() && retry.NotFound(err) {
 		log.Printf("[WARN] Security Hub Member (%s) not found, removing from state", d.Id())
 		d.SetId("")
 		return diags
@@ -132,26 +130,35 @@ func resourceMemberRead(ctx context.Context, d *schema.ResourceData, meta interf
 		return sdkdiag.AppendErrorf(diags, "reading Security Hub Member (%s): %s", d.Id(), err)
 	}
 
-	d.Set("account_id", member.AccountId)
-	d.Set("email", member.Email)
+	d.Set(names.AttrAccountID, member.AccountId)
+	// Only set email if returned by AWS API.
+	// For organization members, email is optional and not returned.
+	if member.Email != nil { // nosemgrep:ci.helper-schema-ResourceData-Set-extraneous-nil-check
+		d.Set(names.AttrEmail, member.Email)
+	}
+	status := aws.ToString(member.MemberStatus)
+	// Don't recompute invite from member_status. The invite attribute is a create-time
+	// input parameter (ForceNew: true) that controls whether to send an invitation.
+	// It should not be derived from the API response, as this causes drift for
+	// organization members (status="Enabled" but invite=false).
+	// The invite value from the configuration is already in state and should be preserved.
+	d.Set("invite", d.Get("invite"))
 	d.Set("master_id", member.MasterId)
-	status := aws.StringValue(member.MemberStatus)
 	d.Set("member_status", status)
-	invited := status == memberStatusInvited || status == memberStatusEnabled || status == memberStatusAssociated || status == memberStatusResigned
-	d.Set("invite", invited)
 
 	return diags
 }
 
-func resourceMemberDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceMemberDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).SecurityHubConn(ctx)
+	conn := meta.(*conns.AWSClient).SecurityHubClient(ctx)
 
-	_, err := conn.DisassociateMembersWithContext(ctx, &securityhub.DisassociateMembersInput{
-		AccountIds: aws.StringSlice([]string{d.Id()}),
-	})
+	inputDis := securityhub.DisassociateMembersInput{
+		AccountIds: []string{d.Id()},
+	}
+	_, err := conn.DisassociateMembers(ctx, &inputDis)
 
-	if tfawserr.ErrCodeEquals(err, securityhub.ErrCodeResourceNotFoundException) {
+	if tfawserr.ErrCodeEquals(err, errCodeResourceNotFoundException) {
 		return diags
 	}
 
@@ -160,15 +167,17 @@ func resourceMemberDelete(ctx context.Context, d *schema.ResourceData, meta inte
 	}
 
 	log.Printf("[DEBUG] Deleting Security Hub Member: %s", d.Id())
-	output, err := conn.DeleteMembersWithContext(ctx, &securityhub.DeleteMembersInput{
-		AccountIds: aws.StringSlice([]string{d.Id()}),
-	})
+	inputDel := securityhub.DeleteMembersInput{
+		AccountIds: []string{d.Id()},
+	}
+	output, err := conn.DeleteMembers(ctx, &inputDel)
 
 	if err == nil && output != nil {
 		err = unprocessedAccountsError(output.UnprocessedAccounts)
 	}
 
-	if tfawserr.ErrCodeEquals(err, securityhub.ErrCodeResourceNotFoundException) {
+	if retry.NotFound(err) {
+		log.Printf("[WARN] Security Hub Insight (%s) not found, removing from state", d.Id())
 		return diags
 	}
 
@@ -179,28 +188,30 @@ func resourceMemberDelete(ctx context.Context, d *schema.ResourceData, meta inte
 	return diags
 }
 
-const (
-	errCodeBadRequestException = "BadRequestException"
-)
-
-func FindMemberByAccountID(ctx context.Context, conn *securityhub.SecurityHub, accountID string) (*securityhub.Member, error) {
-	input := &securityhub.GetMembersInput{
-		AccountIds: aws.StringSlice([]string{accountID}),
+func findMemberByAccountID(ctx context.Context, conn *securityhub.Client, accountID string) (*types.Member, error) {
+	input := securityhub.GetMembersInput{
+		AccountIds: []string{accountID},
 	}
 
-	output, err := conn.GetMembersWithContext(ctx, input)
+	return findMember(ctx, conn, &input)
+}
 
-	if tfawserr.ErrCodeEquals(err, securityhub.ErrCodeResourceNotFoundException) {
-		return nil, &retry.NotFoundError{
-			LastError:   err,
-			LastRequest: input,
-		}
+func findMember(ctx context.Context, conn *securityhub.Client, input *securityhub.GetMembersInput) (*types.Member, error) {
+	output, err := findMembers(ctx, conn, input)
+
+	if err != nil {
+		return nil, err
 	}
 
-	if tfawserr.ErrMessageContains(err, errCodeBadRequestException, "no such resource found") {
+	return tfresource.AssertSingleValueResult(output)
+}
+
+func findMembers(ctx context.Context, conn *securityhub.Client, input *securityhub.GetMembersInput) ([]types.Member, error) {
+	output, err := conn.GetMembers(ctx, input)
+
+	if tfawserr.ErrCodeEquals(err, errCodeResourceNotFoundException) || tfawserr.ErrMessageContains(err, errCodeAccessDeniedException, "The request is rejected since no such resource found") || tfawserr.ErrMessageContains(err, errCodeBadRequestException, "The request is rejected since no such resource found") {
 		return nil, &retry.NotFoundError{
-			LastError:   err,
-			LastRequest: input,
+			LastError: err,
 		}
 	}
 
@@ -208,37 +219,29 @@ func FindMemberByAccountID(ctx context.Context, conn *securityhub.SecurityHub, a
 		return nil, err
 	}
 
-	if output == nil || len(output.Members) == 0 || output.Members[0] == nil {
-		return nil, tfresource.NewEmptyResultError(input)
+	if output == nil {
+		return nil, tfresource.NewEmptyResultError()
 	}
 
-	if count := len(output.Members); count > 1 {
-		return nil, tfresource.NewTooManyResultsError(count, input)
-	}
-
-	return output.Members[0], nil
+	return output.Members, nil
 }
 
-func unprocessedAccountError(apiObject *securityhub.Result) error {
-	if apiObject == nil || apiObject.ProcessingResult == nil {
+func unprocessedAccountError(apiObject types.Result) error {
+	if apiObject.ProcessingResult == nil {
 		return nil
 	}
 
-	return errors.New(aws.StringValue(apiObject.ProcessingResult))
+	return errors.New(aws.ToString(apiObject.ProcessingResult))
 }
 
-func unprocessedAccountsError(apiObjects []*securityhub.Result) error {
-	var errors *multierror.Error
+func unprocessedAccountsError(apiObjects []types.Result) error {
+	var errs []error
 
 	for _, apiObject := range apiObjects {
-		if apiObject == nil {
-			continue
-		}
-
 		if err := unprocessedAccountError(apiObject); err != nil {
-			errors = multierror.Append(errors, fmt.Errorf("%s: %w", aws.StringValue(apiObject.AccountId), err))
+			errs = append(errs, fmt.Errorf("%s: %w", aws.ToString(apiObject.AccountId), err))
 		}
 	}
 
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }

@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package apigateway_test
@@ -8,38 +8,35 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/apigateway"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
+	"github.com/aws/aws-sdk-go-v2/service/apigateway"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tfapigateway "github.com/hashicorp/terraform-provider-aws/internal/service/apigateway"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccAPIGatewayDocumentationVersion_basic(t *testing.T) {
 	ctx := acctest.Context(t)
-	var conf apigateway.DocumentationVersion
-
-	rString := sdkacctest.RandString(8)
+	var conf apigateway.GetDocumentationVersionOutput
+	rString := acctest.RandString(t, 8)
 	version := fmt.Sprintf("tf-acc-test_version_%s", rString)
 	apiName := fmt.Sprintf("tf-acc-test_api_doc_version_basic_%s", rString)
-
 	resourceName := "aws_api_gateway_documentation_version.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); acctest.PreCheckAPIGatewayTypeEDGE(t) },
-		ErrorCheck:               acctest.ErrorCheck(t, apigateway.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.APIGatewayServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckDocumentationVersionDestroy(ctx),
+		CheckDestroy:             testAccCheckDocumentationVersionDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDocumentationVersionConfig_basic(version, apiName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckDocumentationVersionExists(ctx, resourceName, &conf),
-					resource.TestCheckResourceAttr(resourceName, "version", version),
+					testAccCheckDocumentationVersionExists(ctx, t, resourceName, &conf),
+					resource.TestCheckResourceAttr(resourceName, names.AttrVersion, version),
 					resource.TestCheckResourceAttrSet(resourceName, "rest_api_id"),
 				),
 			},
@@ -54,29 +51,27 @@ func TestAccAPIGatewayDocumentationVersion_basic(t *testing.T) {
 
 func TestAccAPIGatewayDocumentationVersion_allFields(t *testing.T) {
 	ctx := acctest.Context(t)
-	var conf apigateway.DocumentationVersion
-
-	rString := sdkacctest.RandString(8)
+	var conf apigateway.GetDocumentationVersionOutput
+	rString := acctest.RandString(t, 8)
 	version := fmt.Sprintf("tf-acc-test_version_%s", rString)
 	apiName := fmt.Sprintf("tf-acc-test_api_doc_version_method_%s", rString)
 	stageName := fmt.Sprintf("tf-acc-test_stage_%s", rString)
 	description := fmt.Sprintf("Tf Acc Test description %s", rString)
 	uDescription := fmt.Sprintf("Tf Acc Test description updated %s", rString)
-
 	resourceName := "aws_api_gateway_documentation_version.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); acctest.PreCheckAPIGatewayTypeEDGE(t) },
-		ErrorCheck:               acctest.ErrorCheck(t, apigateway.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.APIGatewayServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckDocumentationVersionDestroy(ctx),
+		CheckDestroy:             testAccCheckDocumentationVersionDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDocumentationVersionConfig_allFields(version, apiName, stageName, description),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckDocumentationVersionExists(ctx, resourceName, &conf),
-					resource.TestCheckResourceAttr(resourceName, "version", version),
-					resource.TestCheckResourceAttr(resourceName, "description", description),
+					testAccCheckDocumentationVersionExists(ctx, t, resourceName, &conf),
+					resource.TestCheckResourceAttr(resourceName, names.AttrVersion, version),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDescription, description),
 					resource.TestCheckResourceAttrSet(resourceName, "rest_api_id"),
 				),
 			},
@@ -88,9 +83,9 @@ func TestAccAPIGatewayDocumentationVersion_allFields(t *testing.T) {
 			{
 				Config: testAccDocumentationVersionConfig_allFields(version, apiName, stageName, uDescription),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckDocumentationVersionExists(ctx, resourceName, &conf),
-					resource.TestCheckResourceAttr(resourceName, "version", version),
-					resource.TestCheckResourceAttr(resourceName, "description", uDescription),
+					testAccCheckDocumentationVersionExists(ctx, t, resourceName, &conf),
+					resource.TestCheckResourceAttr(resourceName, names.AttrVersion, version),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDescription, uDescription),
 					resource.TestCheckResourceAttrSet(resourceName, "rest_api_id"),
 				),
 			},
@@ -100,93 +95,81 @@ func TestAccAPIGatewayDocumentationVersion_allFields(t *testing.T) {
 
 func TestAccAPIGatewayDocumentationVersion_disappears(t *testing.T) {
 	ctx := acctest.Context(t)
-	var conf apigateway.DocumentationVersion
-
-	rString := sdkacctest.RandString(8)
+	var conf apigateway.GetDocumentationVersionOutput
+	rString := acctest.RandString(t, 8)
 	version := fmt.Sprintf("tf-acc-test_version_%s", rString)
 	apiName := fmt.Sprintf("tf-acc-test_api_doc_version_basic_%s", rString)
-
 	resourceName := "aws_api_gateway_documentation_version.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); acctest.PreCheckAPIGatewayTypeEDGE(t) },
-		ErrorCheck:               acctest.ErrorCheck(t, apigateway.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.APIGatewayServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckDocumentationVersionDestroy(ctx),
+		CheckDestroy:             testAccCheckDocumentationVersionDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDocumentationVersionConfig_basic(version, apiName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckDocumentationVersionExists(ctx, resourceName, &conf),
-					acctest.CheckResourceDisappears(ctx, acctest.Provider, tfapigateway.ResourceDocumentationVersion(), resourceName),
+					testAccCheckDocumentationVersionExists(ctx, t, resourceName, &conf),
+					acctest.CheckSDKResourceDisappears(ctx, t, tfapigateway.ResourceDocumentationVersion(), resourceName),
 				),
 				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
 			},
 		},
 	})
 }
 
-func testAccCheckDocumentationVersionExists(ctx context.Context, n string, res *apigateway.DocumentationVersion) resource.TestCheckFunc {
+func testAccCheckDocumentationVersionExists(ctx context.Context, t *testing.T, n string, v *apigateway.GetDocumentationVersionOutput) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		rs, ok := s.RootModule().Resources[n]
 		if !ok {
 			return fmt.Errorf("Not found: %s", n)
 		}
 
-		if rs.Primary.ID == "" {
-			return fmt.Errorf("No API Gateway Documentation Version ID is set")
-		}
+		conn := acctest.ProviderMeta(ctx, t).APIGatewayClient(ctx)
 
-		conn := acctest.Provider.Meta().(*conns.AWSClient).APIGatewayConn(ctx)
+		output, err := tfapigateway.FindDocumentationVersionByTwoPartKey(ctx, conn, rs.Primary.Attributes["rest_api_id"], rs.Primary.Attributes[names.AttrVersion])
 
-		apiId, version, err := tfapigateway.DecodeDocumentationVersionID(rs.Primary.ID)
 		if err != nil {
 			return err
 		}
 
-		req := &apigateway.GetDocumentationVersionInput{
-			DocumentationVersion: aws.String(version),
-			RestApiId:            aws.String(apiId),
-		}
-		docVersion, err := conn.GetDocumentationVersionWithContext(ctx, req)
-		if err != nil {
-			return err
-		}
-
-		*res = *docVersion
+		*v = *output
 
 		return nil
 	}
 }
 
-func testAccCheckDocumentationVersionDestroy(ctx context.Context) resource.TestCheckFunc {
+func testAccCheckDocumentationVersionDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		conn := acctest.Provider.Meta().(*conns.AWSClient).APIGatewayConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).APIGatewayClient(ctx)
 
 		for _, rs := range s.RootModule().Resources {
 			if rs.Type != "aws_api_gateway_documentation_version" {
 				continue
 			}
 
-			version, apiId, err := tfapigateway.DecodeDocumentationVersionID(rs.Primary.ID)
+			_, err := tfapigateway.FindDocumentationVersionByTwoPartKey(ctx, conn, rs.Primary.Attributes["rest_api_id"], rs.Primary.Attributes[names.AttrVersion])
+
+			if retry.NotFound(err) {
+				continue
+			}
+
 			if err != nil {
 				return err
 			}
 
-			req := &apigateway.GetDocumentationVersionInput{
-				DocumentationVersion: aws.String(version),
-				RestApiId:            aws.String(apiId),
-			}
-			_, err = conn.GetDocumentationVersionWithContext(ctx, req)
-			if err != nil {
-				if tfawserr.ErrCodeEquals(err, apigateway.ErrCodeNotFoundException) {
-					return nil
-				}
-				return err
-			}
-
-			return fmt.Errorf("API Gateway Documentation Version %q still exists.", rs.Primary.ID)
+			return fmt.Errorf("API Gateway Documentation Version %s still exists", rs.Primary.ID)
 		}
+
 		return nil
 	}
 }

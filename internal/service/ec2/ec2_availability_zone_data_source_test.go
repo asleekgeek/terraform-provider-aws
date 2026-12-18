@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package ec2_test
@@ -9,12 +9,13 @@ import (
 	"testing"
 
 	"github.com/YakDriver/regexache"
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/ec2"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	tfec2 "github.com/hashicorp/terraform-provider-aws/internal/service/ec2"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccEC2AvailabilityZoneDataSource_allAvailabilityZones(t *testing.T) {
@@ -22,22 +23,23 @@ func TestAccEC2AvailabilityZoneDataSource_allAvailabilityZones(t *testing.T) {
 	availabilityZonesDataSourceName := "data.aws_availability_zones.available"
 	dataSourceName := "data.aws_availability_zone.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, ec2.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.EC2ServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccAvailabilityZoneDataSourceConfig_allAZs(),
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr(dataSourceName, "group_name", acctest.Region()),
-					resource.TestCheckResourceAttrPair(dataSourceName, "name", availabilityZonesDataSourceName, "names.0"),
+					resource.TestCheckResourceAttrSet(dataSourceName, "group_long_name"),
+					resource.TestCheckResourceAttrSet(dataSourceName, names.AttrGroupName),
+					resource.TestCheckResourceAttrPair(dataSourceName, names.AttrName, availabilityZonesDataSourceName, "names.0"),
 					resource.TestMatchResourceAttr(dataSourceName, "name_suffix", regexache.MustCompile(`^[a-z]$`)),
 					resource.TestCheckResourceAttr(dataSourceName, "network_border_group", acctest.Region()),
-					resource.TestCheckResourceAttr(dataSourceName, "opt_in_status", ec2.AvailabilityZoneOptInStatusOptInNotRequired),
+					resource.TestCheckResourceAttr(dataSourceName, "opt_in_status", string(awstypes.AvailabilityZoneOptInStatusOptInNotRequired)),
 					resource.TestCheckResourceAttr(dataSourceName, "parent_zone_id", ""),
 					resource.TestCheckResourceAttr(dataSourceName, "parent_zone_name", ""),
-					resource.TestCheckResourceAttr(dataSourceName, "region", acctest.Region()),
+					resource.TestCheckResourceAttr(dataSourceName, names.AttrRegion, acctest.Region()),
 					resource.TestCheckResourceAttrPair(dataSourceName, "zone_id", availabilityZonesDataSourceName, "zone_ids.0"),
 					resource.TestCheckResourceAttr(dataSourceName, "zone_type", "availability-zone"),
 				),
@@ -51,22 +53,23 @@ func TestAccEC2AvailabilityZoneDataSource_filter(t *testing.T) {
 	availabilityZonesDataSourceName := "data.aws_availability_zones.available"
 	dataSourceName := "data.aws_availability_zone.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, ec2.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.EC2ServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccAvailabilityZoneDataSourceConfig_filter(),
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr(dataSourceName, "group_name", acctest.Region()),
-					resource.TestCheckResourceAttrPair(dataSourceName, "name", availabilityZonesDataSourceName, "names.0"),
+					resource.TestCheckResourceAttrSet(dataSourceName, "group_long_name"),
+					resource.TestCheckResourceAttrSet(dataSourceName, names.AttrGroupName),
+					resource.TestCheckResourceAttrPair(dataSourceName, names.AttrName, availabilityZonesDataSourceName, "names.0"),
 					resource.TestMatchResourceAttr(dataSourceName, "name_suffix", regexache.MustCompile(`^[a-z]$`)),
 					resource.TestCheckResourceAttr(dataSourceName, "network_border_group", acctest.Region()),
-					resource.TestCheckResourceAttr(dataSourceName, "opt_in_status", ec2.AvailabilityZoneOptInStatusOptInNotRequired),
+					resource.TestCheckResourceAttr(dataSourceName, "opt_in_status", string(awstypes.AvailabilityZoneOptInStatusOptInNotRequired)),
 					resource.TestCheckResourceAttr(dataSourceName, "parent_zone_id", ""),
 					resource.TestCheckResourceAttr(dataSourceName, "parent_zone_name", ""),
-					resource.TestCheckResourceAttr(dataSourceName, "region", acctest.Region()),
+					resource.TestCheckResourceAttr(dataSourceName, names.AttrRegion, acctest.Region()),
 					resource.TestCheckResourceAttrPair(dataSourceName, "zone_id", availabilityZonesDataSourceName, "zone_ids.0"),
 					resource.TestCheckResourceAttr(dataSourceName, "zone_type", "availability-zone"),
 				),
@@ -80,22 +83,23 @@ func TestAccEC2AvailabilityZoneDataSource_localZone(t *testing.T) {
 	availabilityZonesDataSourceName := "data.aws_availability_zones.available"
 	dataSourceName := "data.aws_availability_zone.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheckLocalZoneAvailable(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, ec2.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.EC2ServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccAvailabilityZoneDataSourceConfig_type("local-zone"),
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttrSet(dataSourceName, "group_name"),
-					resource.TestCheckResourceAttrPair(dataSourceName, "name", availabilityZonesDataSourceName, "names.0"),
-					resource.TestMatchResourceAttr(dataSourceName, "name_suffix", regexache.MustCompile(`^[a-z0-9][a-z0-9-]+$`)),
+					resource.TestCheckResourceAttrSet(dataSourceName, "group_long_name"),
+					resource.TestCheckResourceAttrSet(dataSourceName, names.AttrGroupName),
+					resource.TestCheckResourceAttrPair(dataSourceName, names.AttrName, availabilityZonesDataSourceName, "names.0"),
+					resource.TestMatchResourceAttr(dataSourceName, "name_suffix", regexache.MustCompile(`^[0-9a-z][0-9a-z-]+$`)),
 					resource.TestCheckResourceAttrSet(dataSourceName, "network_border_group"),
-					resource.TestCheckResourceAttr(dataSourceName, "opt_in_status", ec2.AvailabilityZoneOptInStatusOptedIn),
+					resource.TestCheckResourceAttr(dataSourceName, "opt_in_status", string(awstypes.AvailabilityZoneOptInStatusOptedIn)),
 					resource.TestCheckResourceAttrSet(dataSourceName, "parent_zone_id"),
 					resource.TestCheckResourceAttrSet(dataSourceName, "parent_zone_name"),
-					resource.TestCheckResourceAttr(dataSourceName, "region", acctest.Region()),
+					resource.TestCheckResourceAttr(dataSourceName, names.AttrRegion, acctest.Region()),
 					resource.TestCheckResourceAttrPair(dataSourceName, "zone_id", availabilityZonesDataSourceName, "zone_ids.0"),
 					resource.TestCheckResourceAttr(dataSourceName, "zone_type", "local-zone"),
 				),
@@ -109,22 +113,23 @@ func TestAccEC2AvailabilityZoneDataSource_name(t *testing.T) {
 	availabilityZonesDataSourceName := "data.aws_availability_zones.available"
 	dataSourceName := "data.aws_availability_zone.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, ec2.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.EC2ServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccAvailabilityZoneDataSourceConfig_name(),
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr(dataSourceName, "group_name", acctest.Region()),
-					resource.TestCheckResourceAttrPair(dataSourceName, "name", availabilityZonesDataSourceName, "names.0"),
+					resource.TestCheckResourceAttrSet(dataSourceName, "group_long_name"),
+					resource.TestCheckResourceAttrSet(dataSourceName, names.AttrGroupName),
+					resource.TestCheckResourceAttrPair(dataSourceName, names.AttrName, availabilityZonesDataSourceName, "names.0"),
 					resource.TestMatchResourceAttr(dataSourceName, "name_suffix", regexache.MustCompile(`^[a-z]$`)),
 					resource.TestCheckResourceAttr(dataSourceName, "network_border_group", acctest.Region()),
-					resource.TestCheckResourceAttr(dataSourceName, "opt_in_status", ec2.AvailabilityZoneOptInStatusOptInNotRequired),
+					resource.TestCheckResourceAttr(dataSourceName, "opt_in_status", string(awstypes.AvailabilityZoneOptInStatusOptInNotRequired)),
 					resource.TestCheckResourceAttr(dataSourceName, "parent_zone_id", ""),
 					resource.TestCheckResourceAttr(dataSourceName, "parent_zone_name", ""),
-					resource.TestCheckResourceAttr(dataSourceName, "region", acctest.Region()),
+					resource.TestCheckResourceAttr(dataSourceName, names.AttrRegion, acctest.Region()),
 					resource.TestCheckResourceAttrPair(dataSourceName, "zone_id", availabilityZonesDataSourceName, "zone_ids.0"),
 					resource.TestCheckResourceAttr(dataSourceName, "zone_type", "availability-zone"),
 				),
@@ -138,22 +143,23 @@ func TestAccEC2AvailabilityZoneDataSource_wavelengthZone(t *testing.T) {
 	availabilityZonesDataSourceName := "data.aws_availability_zones.available"
 	dataSourceName := "data.aws_availability_zone.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheckWavelengthZoneAvailable(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, ec2.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.EC2ServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccAvailabilityZoneDataSourceConfig_type("wavelength-zone"),
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttrSet(dataSourceName, "group_name"),
-					resource.TestCheckResourceAttrPair(dataSourceName, "name", availabilityZonesDataSourceName, "names.0"),
-					resource.TestMatchResourceAttr(dataSourceName, "name_suffix", regexache.MustCompile(`^[a-z0-9][a-z0-9-]+$`)),
+					resource.TestCheckResourceAttrSet(dataSourceName, "group_long_name"),
+					resource.TestCheckResourceAttrSet(dataSourceName, names.AttrGroupName),
+					resource.TestCheckResourceAttrPair(dataSourceName, names.AttrName, availabilityZonesDataSourceName, "names.0"),
+					resource.TestMatchResourceAttr(dataSourceName, "name_suffix", regexache.MustCompile(`^[0-9a-z][0-9a-z-]+$`)),
 					resource.TestCheckResourceAttrSet(dataSourceName, "network_border_group"),
-					resource.TestCheckResourceAttr(dataSourceName, "opt_in_status", ec2.AvailabilityZoneOptInStatusOptedIn),
+					resource.TestCheckResourceAttr(dataSourceName, "opt_in_status", string(awstypes.AvailabilityZoneOptInStatusOptedIn)),
 					resource.TestCheckResourceAttrSet(dataSourceName, "parent_zone_id"),
 					resource.TestCheckResourceAttrSet(dataSourceName, "parent_zone_name"),
-					resource.TestCheckResourceAttr(dataSourceName, "region", acctest.Region()),
+					resource.TestCheckResourceAttr(dataSourceName, names.AttrRegion, acctest.Region()),
 					resource.TestCheckResourceAttrPair(dataSourceName, "zone_id", availabilityZonesDataSourceName, "zone_ids.0"),
 					resource.TestCheckResourceAttr(dataSourceName, "zone_type", "wavelength-zone"),
 				),
@@ -167,22 +173,23 @@ func TestAccEC2AvailabilityZoneDataSource_zoneID(t *testing.T) {
 	availabilityZonesDataSourceName := "data.aws_availability_zones.available"
 	dataSourceName := "data.aws_availability_zone.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, ec2.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.EC2ServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccAvailabilityZoneDataSourceConfig_id(),
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr(dataSourceName, "group_name", acctest.Region()),
-					resource.TestCheckResourceAttrPair(dataSourceName, "name", availabilityZonesDataSourceName, "names.0"),
+					resource.TestCheckResourceAttrSet(dataSourceName, "group_long_name"),
+					resource.TestCheckResourceAttrSet(dataSourceName, names.AttrGroupName),
+					resource.TestCheckResourceAttrPair(dataSourceName, names.AttrName, availabilityZonesDataSourceName, "names.0"),
 					resource.TestMatchResourceAttr(dataSourceName, "name_suffix", regexache.MustCompile(`^[a-z]$`)),
 					resource.TestCheckResourceAttr(dataSourceName, "network_border_group", acctest.Region()),
-					resource.TestCheckResourceAttr(dataSourceName, "opt_in_status", ec2.AvailabilityZoneOptInStatusOptInNotRequired),
+					resource.TestCheckResourceAttr(dataSourceName, "opt_in_status", string(awstypes.AvailabilityZoneOptInStatusOptInNotRequired)),
 					resource.TestCheckResourceAttr(dataSourceName, "parent_zone_id", ""),
 					resource.TestCheckResourceAttr(dataSourceName, "parent_zone_name", ""),
-					resource.TestCheckResourceAttr(dataSourceName, "region", acctest.Region()),
+					resource.TestCheckResourceAttr(dataSourceName, names.AttrRegion, acctest.Region()),
 					resource.TestCheckResourceAttrPair(dataSourceName, "zone_id", availabilityZonesDataSourceName, "zone_ids.0"),
 					resource.TestCheckResourceAttr(dataSourceName, "zone_type", "availability-zone"),
 				),
@@ -192,23 +199,23 @@ func TestAccEC2AvailabilityZoneDataSource_zoneID(t *testing.T) {
 }
 
 func testAccPreCheckLocalZoneAvailable(ctx context.Context, t *testing.T, groupNames ...string) {
-	conn := acctest.Provider.Meta().(*conns.AWSClient).EC2Conn(ctx)
+	conn := acctest.ProviderMeta(ctx, t).EC2Client(ctx)
 
-	input := &ec2.DescribeAvailabilityZonesInput{
-		Filters: tfec2.BuildAttributeFilterList(map[string]string{
+	input := ec2.DescribeAvailabilityZonesInput{
+		Filters: tfec2.NewAttributeFilterList(map[string]string{
 			"zone-type":     "local-zone",
 			"opt-in-status": "opted-in",
 		}),
 	}
 
 	if len(groupNames) > 0 {
-		input.Filters = append(input.Filters, &ec2.Filter{
+		input.Filters = append(input.Filters, awstypes.Filter{
 			Name:   aws.String("group-name"),
-			Values: aws.StringSlice(groupNames),
+			Values: groupNames,
 		})
 	}
 
-	output, err := tfec2.FindAvailabilityZones(ctx, conn, input)
+	output, err := tfec2.FindAvailabilityZones(ctx, conn, &input)
 
 	if acctest.PreCheckSkipError(err) {
 		t.Skipf("skipping acceptance testing: %s", err)

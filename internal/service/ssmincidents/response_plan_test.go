@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package ssmincidents_test
@@ -9,47 +9,45 @@ import (
 	"fmt"
 	"testing"
 
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	"github.com/hashicorp/terraform-provider-aws/internal/create"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tfssmincidents "github.com/hashicorp/terraform-provider-aws/internal/service/ssmincidents"
-	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
 	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-func testResponsePlan_basic(t *testing.T) {
+func testAccResponsePlan_basic(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	rTitle := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	rImpact := "3"
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	rTitle := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
 	resourceName := "aws_ssmincidents_response_plan.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			acctest.PreCheckPartitionHasService(t, names.SSMIncidentsEndpointID)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx),
+		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccResponsePlanConfig_basic(rName, rTitle, rImpact),
+				Config: testAccResponsePlanConfig_basic(rName, rTitle, "3"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "name", rName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, rName),
 					resource.TestCheckResourceAttr(resourceName, "incident_template.0.title", rTitle),
-					resource.TestCheckResourceAttr(resourceName, "incident_template.0.impact", rImpact),
+					resource.TestCheckResourceAttr(resourceName, "incident_template.0.impact", "3"),
 
-					acctest.CheckResourceAttrGlobalARN(resourceName, "arn", "ssm-incidents", fmt.Sprintf("response-plan/%s", rName)),
+					acctest.CheckResourceAttrGlobalARN(ctx, resourceName, names.AttrARN, "ssm-incidents", fmt.Sprintf("response-plan/%s", rName)),
 				),
 			},
 			{
@@ -63,46 +61,45 @@ func testResponsePlan_basic(t *testing.T) {
 				// because CheckDestroy will run after the replication set has been destroyed and destroying
 				// the replication set will destroy all other resources.
 				Config: testAccResponsePlanConfig_none(),
-				Check:  testAccCheckResponsePlanDestroy(ctx),
+				Check:  testAccCheckResponsePlanDestroy(ctx, t),
 			},
 		},
 	})
 }
 
-func testResponsePlan_updateRequiredFields(t *testing.T) {
+func testAccResponsePlan_updateRequiredFields(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	iniName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	updName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	iniName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	updName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
 	iniTitle := "initialTitle"
 	updTitle := "updatedTitle"
-	iniImpact := "1"
 	updImpact := "5"
 
 	resourceName := "aws_ssmincidents_response_plan.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			acctest.PreCheckPartitionHasService(t, names.SSMIncidentsEndpointID)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx),
+		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccResponsePlanConfig_basic(iniName, iniTitle, iniImpact),
+				Config: testAccResponsePlanConfig_basic(iniName, iniTitle, "1"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "name", iniName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, iniName),
 					resource.TestCheckResourceAttr(resourceName, "incident_template.0.title", iniTitle),
-					resource.TestCheckResourceAttr(resourceName, "incident_template.0.impact", iniImpact),
+					resource.TestCheckResourceAttr(resourceName, "incident_template.0.impact", "1"),
 
-					acctest.CheckResourceAttrGlobalARN(resourceName, "arn", "ssm-incidents", fmt.Sprintf("response-plan/%s", iniName)),
+					acctest.CheckResourceAttrGlobalARN(ctx, resourceName, names.AttrARN, "ssm-incidents", fmt.Sprintf("response-plan/%s", iniName)),
 				),
 			},
 			{
@@ -114,12 +111,12 @@ func testResponsePlan_updateRequiredFields(t *testing.T) {
 			{
 				Config: testAccResponsePlanConfig_basic(iniName, updTitle, updImpact),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "name", iniName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, iniName),
 					resource.TestCheckResourceAttr(resourceName, "incident_template.0.title", updTitle),
 					resource.TestCheckResourceAttr(resourceName, "incident_template.0.impact", updImpact),
 
-					acctest.CheckResourceAttrGlobalARN(resourceName, "arn", "ssm-incidents", fmt.Sprintf("response-plan/%s", iniName)),
+					acctest.CheckResourceAttrGlobalARN(ctx, resourceName, names.AttrARN, "ssm-incidents", fmt.Sprintf("response-plan/%s", iniName)),
 				),
 			},
 			{
@@ -131,12 +128,12 @@ func testResponsePlan_updateRequiredFields(t *testing.T) {
 			{
 				Config: testAccResponsePlanConfig_basic(updName, updTitle, updImpact),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "name", updName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, updName),
 					resource.TestCheckResourceAttr(resourceName, "incident_template.0.title", updTitle),
 					resource.TestCheckResourceAttr(resourceName, "incident_template.0.impact", updImpact),
 
-					acctest.CheckResourceAttrGlobalARN(resourceName, "arn", "ssm-incidents", fmt.Sprintf("response-plan/%s", updName)),
+					acctest.CheckResourceAttrGlobalARN(ctx, resourceName, names.AttrARN, "ssm-incidents", fmt.Sprintf("response-plan/%s", updName)),
 				),
 			},
 			{
@@ -149,41 +146,41 @@ func testResponsePlan_updateRequiredFields(t *testing.T) {
 	})
 }
 
-func testResponsePlan_updateTags(t *testing.T) {
+func testAccResponsePlan_updateTags(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	rTitle := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	rTitle := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	rKey1 := sdkacctest.RandString(26)
-	rVal1Ini := sdkacctest.RandString(26)
-	rVal1Upd := sdkacctest.RandString(26)
-	rKey2 := sdkacctest.RandString(26)
-	rVal2 := sdkacctest.RandString(26)
-	rKey3 := sdkacctest.RandString(26)
-	rVal3 := sdkacctest.RandString(26)
+	rKey1 := acctest.RandString(t, 26)
+	rVal1Ini := acctest.RandString(t, 26)
+	rVal1Upd := acctest.RandString(t, 26)
+	rKey2 := acctest.RandString(t, 26)
+	rVal2 := acctest.RandString(t, 26)
+	rKey3 := acctest.RandString(t, 26)
+	rVal3 := acctest.RandString(t, 26)
 
-	rProviderKey1 := sdkacctest.RandString(26)
-	rProviderVal1Ini := sdkacctest.RandString(26)
-	rProviderVal1Upd := sdkacctest.RandString(26)
-	rProviderKey2 := sdkacctest.RandString(26)
-	rProviderVal2 := sdkacctest.RandString(26)
-	rProviderKey3 := sdkacctest.RandString(26)
-	rProviderVal3 := sdkacctest.RandString(26)
+	rProviderKey1 := acctest.RandString(t, 26)
+	rProviderVal1Ini := acctest.RandString(t, 26)
+	rProviderVal1Upd := acctest.RandString(t, 26)
+	rProviderKey2 := acctest.RandString(t, 26)
+	rProviderVal2 := acctest.RandString(t, 26)
+	rProviderKey3 := acctest.RandString(t, 26)
+	rProviderVal3 := acctest.RandString(t, 26)
 
 	resourceName := "aws_ssmincidents_response_plan.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			acctest.PreCheckPartitionHasService(t, names.SSMIncidentsEndpointID)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx),
+		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: acctest.ConfigCompose(
@@ -191,10 +188,10 @@ func testResponsePlan_updateTags(t *testing.T) {
 					testAccResponsePlanConfig_oneTag(rName, rTitle, rKey1, rVal1Ini),
 				),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "1"),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsPercent, "1"),
 					resource.TestCheckResourceAttr(resourceName, "tags."+rKey1, rVal1Ini),
-					resource.TestCheckResourceAttr(resourceName, "tags_all.%", "2"),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsAllPercent, "2"),
 					resource.TestCheckResourceAttr(resourceName, "tags_all."+rProviderKey1, rProviderVal1Ini),
 				),
 			},
@@ -210,10 +207,10 @@ func testResponsePlan_updateTags(t *testing.T) {
 					testAccResponsePlanConfig_oneTag(rName, rTitle, rKey1, rVal1Upd),
 				),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "1"),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsPercent, "1"),
 					resource.TestCheckResourceAttr(resourceName, "tags."+rKey1, rVal1Upd),
-					resource.TestCheckResourceAttr(resourceName, "tags_all.%", "2"),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsAllPercent, "2"),
 					resource.TestCheckResourceAttr(resourceName, "tags_all."+rProviderKey1, rProviderVal1Upd),
 				),
 			},
@@ -229,11 +226,11 @@ func testResponsePlan_updateTags(t *testing.T) {
 					testAccResponsePlanConfig_twoTags(rName, rTitle, rKey2, rVal2, rKey3, rVal3),
 				),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "2"),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsPercent, "2"),
 					resource.TestCheckResourceAttr(resourceName, "tags."+rKey2, rVal2),
 					resource.TestCheckResourceAttr(resourceName, "tags."+rKey3, rVal3),
-					resource.TestCheckResourceAttr(resourceName, "tags_all.%", "4"),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsAllPercent, "4"),
 					resource.TestCheckResourceAttr(resourceName, "tags_all."+rProviderKey2, rProviderVal2),
 					resource.TestCheckResourceAttr(resourceName, "tags_all."+rProviderKey3, rProviderVal3),
 				),
@@ -248,34 +245,34 @@ func testResponsePlan_updateTags(t *testing.T) {
 	})
 }
 
-func testResponsePlan_updateEmptyTags(t *testing.T) {
+func testAccResponsePlan_updateEmptyTags(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	rTitle := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	rTitle := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	rKey1 := sdkacctest.RandString(26)
-	rKey2 := sdkacctest.RandString(26)
+	rKey1 := acctest.RandString(t, 26)
+	rKey2 := acctest.RandString(t, 26)
 
 	resourceName := "aws_ssmincidents_response_plan.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			acctest.PreCheckPartitionHasService(t, names.SSMIncidentsEndpointID)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx),
+		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccResponsePlanConfig_oneTag(rName, rTitle, rKey1, ""),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "1"),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsPercent, "1"),
 					resource.TestCheckResourceAttr(resourceName, "tags."+rKey1, ""),
 				),
 			},
@@ -288,8 +285,8 @@ func testResponsePlan_updateEmptyTags(t *testing.T) {
 			{
 				Config: testAccResponsePlanConfig_twoTags(rName, rTitle, rKey1, "", rKey2, ""),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "2"),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsPercent, "2"),
 					resource.TestCheckResourceAttr(resourceName, "tags."+rKey1, ""),
 					resource.TestCheckResourceAttr(resourceName, "tags."+rKey2, ""),
 				),
@@ -303,8 +300,8 @@ func testResponsePlan_updateEmptyTags(t *testing.T) {
 			{
 				Config: testAccResponsePlanConfig_oneTag(rName, rTitle, rKey1, ""),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "1"),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsPercent, "1"),
 					resource.TestCheckResourceAttr(resourceName, "tags."+rKey1, ""),
 				),
 			},
@@ -318,55 +315,62 @@ func testResponsePlan_updateEmptyTags(t *testing.T) {
 	})
 }
 
-func testResponsePlan_disappears(t *testing.T) {
+func testAccResponsePlan_disappears(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	rTitle := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	impact := "3"
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	rTitle := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_ssmincidents_response_plan.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			acctest.PreCheckPartitionHasService(t, names.SSMIncidentsEndpointID)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx),
+		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccResponsePlanConfig_basic(rName, rTitle, impact),
+				Config: testAccResponsePlanConfig_basic(rName, rTitle, "3"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
-					acctest.CheckResourceDisappears(ctx, acctest.Provider, tfssmincidents.ResourceResponsePlan(), resourceName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
+					acctest.CheckSDKResourceDisappears(ctx, t, tfssmincidents.ResourceResponsePlan(), resourceName),
 				),
 				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("aws_ssmincidents_response_plan.test", plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("aws_ssmincidents_response_plan.test", plancheck.ResourceActionCreate),
+					},
+				},
 			},
 		},
 	})
 }
 
-func testResponsePlan_incidentTemplateOptionalFields(t *testing.T) {
+func testAccResponsePlan_incidentTemplateOptionalFields(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	rTitle := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	rTitle := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	rDedupeStringIni := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	rDedupeStringUpd := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	rSummaryIni := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	rSummaryUpd := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	rTagKeyIni := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	rTagValIni := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	rTagKeyUpd := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	rTagValUpd := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rDedupeStringIni := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	rDedupeStringUpd := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	rSummaryIni := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	rSummaryUpd := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	rTagKeyIni := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	rTagValIni := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	rTagKeyUpd := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	rTagValUpd := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
 	snsTopic1 := "aws_sns_topic.topic1"
 	snsTopic2 := "aws_sns_topic.topic2"
@@ -374,25 +378,25 @@ func testResponsePlan_incidentTemplateOptionalFields(t *testing.T) {
 
 	resourceName := "aws_ssmincidents_response_plan.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			acctest.PreCheckPartitionHasService(t, names.SSMIncidentsEndpointID)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx),
+		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccResponsePlanConfig_incidentTemplateOptionalFields(rName, rTitle, rDedupeStringIni, rSummaryIni, rTagKeyIni, rTagValIni, snsTopic1, snsTopic2),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "incident_template.0.title", rTitle),
 					resource.TestCheckResourceAttr(resourceName, "incident_template.0.dedupe_string", rDedupeStringIni),
 					resource.TestCheckResourceAttr(resourceName, "incident_template.0.summary", rSummaryIni),
 					resource.TestCheckResourceAttr(resourceName, "incident_template.0.incident_tags."+rTagKeyIni, rTagValIni),
-					resource.TestCheckTypeSetElemAttrPair(resourceName, "incident_template.0.notification_target.*.sns_topic_arn", snsTopic1, "arn"),
-					resource.TestCheckTypeSetElemAttrPair(resourceName, "incident_template.0.notification_target.*.sns_topic_arn", snsTopic2, "arn"),
+					resource.TestCheckTypeSetElemAttrPair(resourceName, "incident_template.0.notification_target.*.sns_topic_arn", snsTopic1, names.AttrARN),
+					resource.TestCheckTypeSetElemAttrPair(resourceName, "incident_template.0.notification_target.*.sns_topic_arn", snsTopic2, names.AttrARN),
 				),
 			},
 			{
@@ -404,13 +408,13 @@ func testResponsePlan_incidentTemplateOptionalFields(t *testing.T) {
 			{
 				Config: testAccResponsePlanConfig_incidentTemplateOptionalFields(rName, rTitle, rDedupeStringUpd, rSummaryUpd, rTagKeyUpd, rTagValUpd, snsTopic2, snsTopic3),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "incident_template.0.title", rTitle),
 					resource.TestCheckResourceAttr(resourceName, "incident_template.0.dedupe_string", rDedupeStringUpd),
 					resource.TestCheckResourceAttr(resourceName, "incident_template.0.summary", rSummaryUpd),
 					resource.TestCheckResourceAttr(resourceName, "incident_template.0.incident_tags."+rTagKeyUpd, rTagValUpd),
-					resource.TestCheckTypeSetElemAttrPair(resourceName, "incident_template.0.notification_target.*.sns_topic_arn", snsTopic2, "arn"),
-					resource.TestCheckTypeSetElemAttrPair(resourceName, "incident_template.0.notification_target.*.sns_topic_arn", snsTopic3, "arn"),
+					resource.TestCheckTypeSetElemAttrPair(resourceName, "incident_template.0.notification_target.*.sns_topic_arn", snsTopic2, names.AttrARN),
+					resource.TestCheckTypeSetElemAttrPair(resourceName, "incident_template.0.notification_target.*.sns_topic_arn", snsTopic3, names.AttrARN),
 				),
 			},
 			{
@@ -423,32 +427,32 @@ func testResponsePlan_incidentTemplateOptionalFields(t *testing.T) {
 	})
 }
 
-func testResponsePlan_displayName(t *testing.T) {
+func testAccResponsePlan_displayName(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	oldDisplayName := rName + "-old-display-name"
 	newDisplayName := rName + "-new-display-name"
 
 	resourceName := "aws_ssmincidents_response_plan.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			acctest.PreCheckPartitionHasService(t, names.SSMIncidentsEndpointID)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx),
+		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccResponsePlanConfig_displayName(rName, oldDisplayName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "display_name", oldDisplayName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDisplayName, oldDisplayName),
 				),
 			},
 			{
@@ -460,8 +464,8 @@ func testResponsePlan_displayName(t *testing.T) {
 			{
 				Config: testAccResponsePlanConfig_displayName(rName, newDisplayName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "display_name", newDisplayName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDisplayName, newDisplayName),
 				),
 			},
 			{
@@ -474,33 +478,33 @@ func testResponsePlan_displayName(t *testing.T) {
 	})
 }
 
-func testResponsePlan_chatChannel(t *testing.T) {
+func testAccResponsePlan_chatChannel(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	chatChannelTopic1 := "aws_sns_topic.topic1"
 	chatChannelTopic2 := "aws_sns_topic.topic2"
 
 	resourceName := "aws_ssmincidents_response_plan.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			acctest.PreCheckPartitionHasService(t, names.SSMIncidentsEndpointID)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx),
+		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccResponsePlanConfig_chatChannel(rName, chatChannelTopic1),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "chat_channel.#", "1"),
-					resource.TestCheckTypeSetElemAttrPair(resourceName, "chat_channel.0", chatChannelTopic1, "arn"),
+					resource.TestCheckTypeSetElemAttrPair(resourceName, "chat_channel.0", chatChannelTopic1, names.AttrARN),
 				),
 			},
 			{
@@ -512,9 +516,9 @@ func testResponsePlan_chatChannel(t *testing.T) {
 			{
 				Config: testAccResponsePlanConfig_chatChannel(rName, chatChannelTopic2),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "chat_channel.#", "1"),
-					resource.TestCheckTypeSetElemAttrPair(resourceName, "chat_channel.0", chatChannelTopic2, "arn"),
+					resource.TestCheckTypeSetElemAttrPair(resourceName, "chat_channel.0", chatChannelTopic2, names.AttrARN),
 				),
 			},
 			{
@@ -526,10 +530,10 @@ func testResponsePlan_chatChannel(t *testing.T) {
 			{
 				Config: testAccResponsePlanConfig_twoChatChannels(rName, chatChannelTopic1, chatChannelTopic2),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "chat_channel.#", "2"),
-					resource.TestCheckTypeSetElemAttrPair(resourceName, "chat_channel.*", chatChannelTopic1, "arn"),
-					resource.TestCheckTypeSetElemAttrPair(resourceName, "chat_channel.*", chatChannelTopic2, "arn"),
+					resource.TestCheckTypeSetElemAttrPair(resourceName, "chat_channel.*", chatChannelTopic1, names.AttrARN),
+					resource.TestCheckTypeSetElemAttrPair(resourceName, "chat_channel.*", chatChannelTopic2, names.AttrARN),
 				),
 			},
 			{
@@ -541,7 +545,7 @@ func testResponsePlan_chatChannel(t *testing.T) {
 			{
 				Config: testAccResponsePlanConfig_emptyChatChannel(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "chat_channel.#", "0"),
 				),
 			},
@@ -555,13 +559,13 @@ func testResponsePlan_chatChannel(t *testing.T) {
 	})
 }
 
-func testResponsePlan_engagement(t *testing.T) {
+func testAccResponsePlan_engagement(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	//lintignore:AWSAT003
 	//lintignore:AWSAT005
 	contactArn1 := "arn:aws:ssm-contacts:us-east-2:111122223333:contact/test1"
@@ -571,19 +575,19 @@ func testResponsePlan_engagement(t *testing.T) {
 
 	resourceName := "aws_ssmincidents_response_plan.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			acctest.PreCheckPartitionHasService(t, names.SSMIncidentsEndpointID)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx),
+		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccResponsePlanConfig_engagement(rName, contactArn1),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "engagements.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "engagements.0", contactArn1),
 				),
@@ -597,7 +601,7 @@ func testResponsePlan_engagement(t *testing.T) {
 			{
 				Config: testAccResponsePlanConfig_engagement(rName, contactArn2),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "engagements.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "engagements.0", contactArn2),
 				),
@@ -611,7 +615,7 @@ func testResponsePlan_engagement(t *testing.T) {
 			{
 				Config: testAccResponsePlanConfig_twoEngagements(rName, contactArn1, contactArn2),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "engagements.#", "2"),
 					resource.TestCheckResourceAttr(resourceName, "engagements.0", contactArn1),
 					resource.TestCheckResourceAttr(resourceName, "engagements.1", contactArn2),
@@ -626,7 +630,7 @@ func testResponsePlan_engagement(t *testing.T) {
 			{
 				Config: testAccResponsePlanConfig_emptyEngagements(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "engagements.#", "0"),
 				),
 			},
@@ -640,42 +644,42 @@ func testResponsePlan_engagement(t *testing.T) {
 	})
 }
 
-func testResponsePlan_action(t *testing.T) {
+func testAccResponsePlan_action(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
 	resourceName := "aws_ssmincidents_response_plan.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			acctest.PreCheckPartitionHasService(t, names.SSMIncidentsEndpointID)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx),
+		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccResponsePlanConfig_action1(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "action.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "action.0.ssm_automation.#", "1"),
 					resource.TestCheckTypeSetElemAttrPair(
 						resourceName,
 						"action.0.ssm_automation.0.document_name",
 						"aws_ssm_document.document1",
-						"name",
+						names.AttrName,
 					),
 					resource.TestCheckTypeSetElemAttrPair(
 						resourceName,
 						"action.0.ssm_automation.0.role_arn",
 						"aws_iam_role.role1",
-						"arn",
+						names.AttrARN,
 					),
 					resource.TestCheckResourceAttr(
 						resourceName,
@@ -690,7 +694,7 @@ func testResponsePlan_action(t *testing.T) {
 					resource.TestCheckResourceAttr(
 						resourceName,
 						"action.0.ssm_automation.0.parameter.0.name",
-						"key",
+						names.AttrKey,
 					),
 					resource.TestCheckResourceAttr(
 						resourceName,
@@ -700,12 +704,12 @@ func testResponsePlan_action(t *testing.T) {
 					resource.TestCheckResourceAttr(
 						resourceName,
 						"action.0.ssm_automation.0.parameter.0.values.0",
-						"value1",
+						acctest.CtValue1,
 					),
 					resource.TestCheckResourceAttr(
 						resourceName,
 						"action.0.ssm_automation.0.parameter.0.values.1",
-						"value2",
+						acctest.CtValue2,
 					),
 					resource.TestCheckResourceAttr(
 						resourceName,
@@ -723,20 +727,20 @@ func testResponsePlan_action(t *testing.T) {
 			{
 				Config: testAccResponsePlanConfig_action2(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResponsePlanExists(ctx, resourceName),
+					testAccCheckResponsePlanExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "action.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "action.0.ssm_automation.#", "1"),
 					resource.TestCheckTypeSetElemAttrPair(
 						resourceName,
 						"action.0.ssm_automation.0.document_name",
 						"aws_ssm_document.document2",
-						"name",
+						names.AttrName,
 					),
 					resource.TestCheckTypeSetElemAttrPair(
 						resourceName,
 						"action.0.ssm_automation.0.role_arn",
 						"aws_iam_role.role2",
-						"arn",
+						names.AttrARN,
 					),
 					resource.TestCheckResourceAttr(
 						resourceName,
@@ -804,7 +808,7 @@ func testResponsePlan_action(t *testing.T) {
 //			acctest.PreCheck(ctx, t)
 //			acctest.PreCheckPartitionHasService(t, names.SSMIncidentsEndpointID)
 //		},
-//		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsEndpointID),
+//		ErrorCheck:               acctest.ErrorCheck(t, names.SSMIncidentsServiceID),
 //		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 //		CheckDestroy:             testAccCheckResponsePlanDestroy(ctx),
 //		Steps: []resource.TestStep{
@@ -846,9 +850,9 @@ func testResponsePlan_action(t *testing.T) {
 //	})
 //}
 
-func testAccCheckResponsePlanDestroy(ctx context.Context) resource.TestCheckFunc {
+func testAccCheckResponsePlanDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		client := acctest.Provider.Meta().(*conns.AWSClient).SSMIncidentsClient(ctx)
+		client := acctest.ProviderMeta(ctx, t).SSMIncidentsClient(ctx)
 
 		for _, resource := range s.RootModule().Resources {
 			if resource.Type != "aws_ssmincidents_response_plan" {
@@ -857,7 +861,7 @@ func testAccCheckResponsePlanDestroy(ctx context.Context) resource.TestCheckFunc
 
 			_, err := tfssmincidents.FindResponsePlanByID(ctx, client, resource.Primary.ID)
 
-			if tfresource.NotFound(err) {
+			if retry.NotFound(err) {
 				continue
 			}
 
@@ -873,7 +877,7 @@ func testAccCheckResponsePlanDestroy(ctx context.Context) resource.TestCheckFunc
 	}
 }
 
-func testAccCheckResponsePlanExists(ctx context.Context, name string) resource.TestCheckFunc {
+func testAccCheckResponsePlanExists(ctx context.Context, t *testing.T, name string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		resource, ok := s.RootModule().Resources[name]
 		if !ok {
@@ -884,7 +888,7 @@ func testAccCheckResponsePlanExists(ctx context.Context, name string) resource.T
 			return create.Error(names.SSMIncidents, create.ErrActionCheckingExistence, tfssmincidents.ResNameResponsePlan, name, errors.New("not set"))
 		}
 
-		client := acctest.Provider.Meta().(*conns.AWSClient).SSMIncidentsClient(ctx)
+		client := acctest.ProviderMeta(ctx, t).SSMIncidentsClient(ctx)
 
 		_, err := tfssmincidents.FindResponsePlanByID(ctx, client, resource.Primary.ID)
 

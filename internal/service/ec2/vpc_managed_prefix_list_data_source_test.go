@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package ec2_test
@@ -9,26 +9,28 @@ import (
 	"testing"
 
 	"github.com/YakDriver/regexache"
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/ec2"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-func testAccManagedPrefixListGetIdByNameDataSource(ctx context.Context, name string, id *string, arn *string) resource.TestCheckFunc {
+func testAccManagedPrefixListGetIdByNameDataSource(ctx context.Context, t *testing.T, name string, id *string, arn *string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		conn := acctest.Provider.Meta().(*conns.AWSClient).EC2Conn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).EC2Client(ctx)
 
-		output, err := conn.DescribeManagedPrefixListsWithContext(ctx, &ec2.DescribeManagedPrefixListsInput{
-			Filters: []*ec2.Filter{
+		input := ec2.DescribeManagedPrefixListsInput{
+			Filters: []awstypes.Filter{
 				{
 					Name:   aws.String("prefix-list-name"),
-					Values: aws.StringSlice([]string{name}),
+					Values: []string{name},
 				},
 			},
-		})
+		}
+		output, err := conn.DescribeManagedPrefixLists(ctx, &input)
 
 		if err != nil {
 			return err
@@ -50,30 +52,30 @@ func TestAccVPCManagedPrefixListDataSource_basic(t *testing.T) {
 	resourceById := "data.aws_ec2_managed_prefix_list.s3_by_id"
 	prefixListResourceName := "data.aws_prefix_list.s3_by_id"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheckManagedPrefixList(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, ec2.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.EC2ServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccVPCManagedPrefixListDataSourceConfig_basic,
 				Check: resource.ComposeTestCheckFunc(
-					testAccManagedPrefixListGetIdByNameDataSource(ctx, prefixListName, &prefixListId, &prefixListArn),
+					testAccManagedPrefixListGetIdByNameDataSource(ctx, t, prefixListName, &prefixListId, &prefixListArn),
 
-					resource.TestCheckResourceAttrPtr(resourceByName, "id", &prefixListId),
-					resource.TestCheckResourceAttr(resourceByName, "name", prefixListName),
-					resource.TestCheckResourceAttr(resourceByName, "owner_id", "AWS"),
+					resource.TestCheckResourceAttrPtr(resourceByName, names.AttrID, &prefixListId),
+					resource.TestCheckResourceAttr(resourceByName, names.AttrName, prefixListName),
+					resource.TestCheckResourceAttr(resourceByName, names.AttrOwnerID, "AWS"),
 					resource.TestCheckResourceAttr(resourceByName, "address_family", "IPv4"),
-					resource.TestCheckResourceAttrPtr(resourceByName, "arn", &prefixListArn),
+					resource.TestCheckResourceAttrPtr(resourceByName, names.AttrARN, &prefixListArn),
 					resource.TestCheckResourceAttr(resourceByName, "max_entries", "0"),
-					resource.TestCheckResourceAttr(resourceByName, "version", "0"),
-					resource.TestCheckResourceAttr(resourceByName, "tags.%", "0"),
+					resource.TestCheckResourceAttr(resourceByName, names.AttrVersion, "0"),
+					resource.TestCheckResourceAttr(resourceByName, acctest.CtTagsPercent, "0"),
 
-					resource.TestCheckResourceAttrPtr(resourceById, "id", &prefixListId),
-					resource.TestCheckResourceAttr(resourceById, "name", prefixListName),
+					resource.TestCheckResourceAttrPtr(resourceById, names.AttrID, &prefixListId),
+					resource.TestCheckResourceAttr(resourceById, names.AttrName, prefixListName),
 
-					resource.TestCheckResourceAttrPair(resourceByName, "id", prefixListResourceName, "id"),
-					resource.TestCheckResourceAttrPair(resourceByName, "name", prefixListResourceName, "name"),
+					resource.TestCheckResourceAttrPair(resourceByName, names.AttrID, prefixListResourceName, names.AttrID),
+					resource.TestCheckResourceAttrPair(resourceByName, names.AttrName, prefixListResourceName, names.AttrName),
 					resource.TestCheckResourceAttrPair(resourceByName, "entries.#", prefixListResourceName, "cidr_blocks.#"),
 				),
 			},
@@ -85,7 +87,7 @@ const testAccVPCManagedPrefixListDataSourceConfig_basic = `
 data "aws_region" "current" {}
 
 data "aws_ec2_managed_prefix_list" "s3_by_name" {
-  name = "com.amazonaws.${data.aws_region.current.name}.s3"
+  name = "com.amazonaws.${data.aws_region.current.region}.s3"
 }
 
 data "aws_ec2_managed_prefix_list" "s3_by_id" {
@@ -106,33 +108,33 @@ func TestAccVPCManagedPrefixListDataSource_filter(t *testing.T) {
 	resourceByName := "data.aws_ec2_managed_prefix_list.s3_by_name"
 	resourceById := "data.aws_ec2_managed_prefix_list.s3_by_id"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheckManagedPrefixList(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, ec2.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.EC2ServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccVPCManagedPrefixListDataSourceConfig_filter,
 				Check: resource.ComposeTestCheckFunc(
-					testAccManagedPrefixListGetIdByNameDataSource(ctx, prefixListName, &prefixListId, &prefixListArn),
-					resource.TestCheckResourceAttrPtr(resourceByName, "id", &prefixListId),
-					resource.TestCheckResourceAttr(resourceByName, "name", prefixListName),
-					resource.TestCheckResourceAttr(resourceByName, "owner_id", "AWS"),
+					testAccManagedPrefixListGetIdByNameDataSource(ctx, t, prefixListName, &prefixListId, &prefixListArn),
+					resource.TestCheckResourceAttrPtr(resourceByName, names.AttrID, &prefixListId),
+					resource.TestCheckResourceAttr(resourceByName, names.AttrName, prefixListName),
+					resource.TestCheckResourceAttr(resourceByName, names.AttrOwnerID, "AWS"),
 					resource.TestCheckResourceAttr(resourceByName, "address_family", "IPv4"),
-					resource.TestCheckResourceAttrPtr(resourceByName, "arn", &prefixListArn),
+					resource.TestCheckResourceAttrPtr(resourceByName, names.AttrARN, &prefixListArn),
 					resource.TestCheckResourceAttr(resourceByName, "max_entries", "0"),
-					resource.TestCheckResourceAttr(resourceByName, "version", "0"),
-					resource.TestCheckResourceAttr(resourceByName, "tags.%", "0"),
+					resource.TestCheckResourceAttr(resourceByName, names.AttrVersion, "0"),
+					resource.TestCheckResourceAttr(resourceByName, acctest.CtTagsPercent, "0"),
 
-					resource.TestCheckResourceAttrPair(resourceByName, "id", resourceById, "id"),
-					resource.TestCheckResourceAttrPair(resourceByName, "name", resourceById, "name"),
+					resource.TestCheckResourceAttrPair(resourceByName, names.AttrID, resourceById, names.AttrID),
+					resource.TestCheckResourceAttrPair(resourceByName, names.AttrName, resourceById, names.AttrName),
 					resource.TestCheckResourceAttrPair(resourceByName, "entries", resourceById, "entries"),
-					resource.TestCheckResourceAttrPair(resourceByName, "owner_id", resourceById, "owner_id"),
+					resource.TestCheckResourceAttrPair(resourceByName, names.AttrOwnerID, resourceById, names.AttrOwnerID),
 					resource.TestCheckResourceAttrPair(resourceByName, "address_family", resourceById, "address_family"),
-					resource.TestCheckResourceAttrPair(resourceByName, "arn", resourceById, "arn"),
+					resource.TestCheckResourceAttrPair(resourceByName, names.AttrARN, resourceById, names.AttrARN),
 					resource.TestCheckResourceAttrPair(resourceByName, "max_entries", resourceById, "max_entries"),
-					resource.TestCheckResourceAttrPair(resourceByName, "tags", resourceById, "tags"),
-					resource.TestCheckResourceAttrPair(resourceByName, "version", resourceById, "version"),
+					resource.TestCheckResourceAttrPair(resourceByName, names.AttrTags, resourceById, names.AttrTags),
+					resource.TestCheckResourceAttrPair(resourceByName, names.AttrVersion, resourceById, names.AttrVersion),
 				),
 			},
 		},
@@ -145,7 +147,7 @@ data "aws_region" "current" {}
 data "aws_ec2_managed_prefix_list" "s3_by_name" {
   filter {
     name   = "prefix-list-name"
-    values = ["com.amazonaws.${data.aws_region.current.name}.s3"]
+    values = ["com.amazonaws.${data.aws_region.current.region}.s3"]
   }
 }
 
@@ -159,9 +161,9 @@ data "aws_ec2_managed_prefix_list" "s3_by_id" {
 
 func TestAccVPCManagedPrefixListDataSource_matchesTooMany(t *testing.T) {
 	ctx := acctest.Context(t)
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheckManagedPrefixList(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, ec2.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.EC2ServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{

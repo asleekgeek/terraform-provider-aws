@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package cognitoidentity_test
@@ -9,34 +9,35 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/cognitoidentity"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cognitoidentity"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/cognitoidentity/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
 	tfcognitoidentity "github.com/hashicorp/terraform-provider-aws/internal/service/cognitoidentity"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccCognitoIdentityPoolProviderPrincipalTags_basic(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_cognito_identity_pool_provider_principal_tag.test"
-	name := sdkacctest.RandString(10)
+	name := acctest.RandString(t, 10)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, cognitoidentity.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CognitoIdentityServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckPoolProviderPrincipalTagsDestroy(ctx),
+		CheckDestroy:             testAccCheckPoolProviderPrincipalTagsDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccPoolProviderPrincipalTagsConfig_basic(name),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckPoolProviderPrincipalTagsExists(ctx, resourceName),
+					testAccCheckPoolProviderPrincipalTagsExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttrSet(resourceName, "identity_pool_id"),
-					resource.TestCheckResourceAttr(resourceName, "principal_tags.test", "value"),
+					resource.TestCheckResourceAttr(resourceName, "principal_tags.test", names.AttrValue),
 				),
 			},
 		},
@@ -46,20 +47,20 @@ func TestAccCognitoIdentityPoolProviderPrincipalTags_basic(t *testing.T) {
 func TestAccCognitoIdentityPoolProviderPrincipalTags_updated(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_cognito_identity_pool_provider_principal_tag.test"
-	name := sdkacctest.RandString(10)
+	name := acctest.RandString(t, 10)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, cognitoidentity.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CognitoIdentityServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckPoolProviderPrincipalTagsDestroy(ctx),
+		CheckDestroy:             testAccCheckPoolProviderPrincipalTagsDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccPoolProviderPrincipalTagsConfig_basic(name),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckPoolProviderPrincipalTagsExists(ctx, resourceName),
+					testAccCheckPoolProviderPrincipalTagsExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttrSet(resourceName, "identity_pool_id"),
-					resource.TestCheckResourceAttr(resourceName, "principal_tags.test", "value"),
+					resource.TestCheckResourceAttr(resourceName, "principal_tags.test", names.AttrValue),
 				),
 			},
 			{
@@ -70,9 +71,9 @@ func TestAccCognitoIdentityPoolProviderPrincipalTags_updated(t *testing.T) {
 			{
 				Config: testAccPoolProviderPrincipalTagsConfig_tagsUpdated(name),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckPoolProviderPrincipalTagsExists(ctx, resourceName),
+					testAccCheckPoolProviderPrincipalTagsExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttrSet(resourceName, "identity_pool_id"),
-					resource.TestCheckResourceAttr(resourceName, "principal_tags.test", "value"),
+					resource.TestCheckResourceAttr(resourceName, "principal_tags.test", names.AttrValue),
 					resource.TestCheckResourceAttr(resourceName, "principal_tags.new", "map"),
 				),
 			},
@@ -83,21 +84,29 @@ func TestAccCognitoIdentityPoolProviderPrincipalTags_updated(t *testing.T) {
 func TestAccCognitoIdentityPoolProviderPrincipalTags_disappears(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_cognito_identity_pool_provider_principal_tag.test"
-	name := sdkacctest.RandString(10)
+	name := acctest.RandString(t, 10)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, cognitoidentity.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CognitoIdentityServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckPoolProviderPrincipalTagsDestroy(ctx),
+		CheckDestroy:             testAccCheckPoolProviderPrincipalTagsDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccPoolProviderPrincipalTagsConfig_basic(name),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckPoolProviderPrincipalTagsExists(ctx, resourceName),
-					acctest.CheckResourceDisappears(ctx, acctest.Provider, tfcognitoidentity.ResourcePoolProviderPrincipalTag(), resourceName),
+					testAccCheckPoolProviderPrincipalTagsExists(ctx, t, resourceName),
+					acctest.CheckSDKResourceDisappears(ctx, t, tfcognitoidentity.ResourcePoolProviderPrincipalTag(), resourceName),
 				),
 				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
 			},
 		},
 	})
@@ -106,27 +115,27 @@ func TestAccCognitoIdentityPoolProviderPrincipalTags_disappears(t *testing.T) {
 func TestAccCognitoIdentityPoolProviderPrincipalTags_oidc(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_cognito_identity_pool_provider_principal_tag.test"
-	name := sdkacctest.RandString(10)
+	name := acctest.RandString(t, 10)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, cognitoidentity.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CognitoIdentityServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckPoolProviderPrincipalTagsDestroy(ctx),
+		CheckDestroy:             testAccCheckPoolProviderPrincipalTagsDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccPoolProviderPrincipalTagsConfig_oidc(name),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckPoolProviderPrincipalTagsExists(ctx, resourceName),
+					testAccCheckPoolProviderPrincipalTagsExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttrSet(resourceName, "identity_pool_id"),
-					resource.TestCheckResourceAttr(resourceName, "principal_tags.test", "value"),
+					resource.TestCheckResourceAttr(resourceName, "principal_tags.test", names.AttrValue),
 				),
 			},
 		},
 	})
 }
 
-func testAccCheckPoolProviderPrincipalTagsExists(ctx context.Context, n string) resource.TestCheckFunc {
+func testAccCheckPoolProviderPrincipalTagsExists(ctx context.Context, t *testing.T, n string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		rs, ok := s.RootModule().Resources[n]
 		if !ok {
@@ -137,33 +146,35 @@ func testAccCheckPoolProviderPrincipalTagsExists(ctx context.Context, n string) 
 			return errors.New("No Cognito Identity Princpal Tags is set")
 		}
 
-		conn := acctest.Provider.Meta().(*conns.AWSClient).CognitoIdentityConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).CognitoIdentityClient(ctx)
 
-		_, err := conn.GetPrincipalTagAttributeMapWithContext(ctx, &cognitoidentity.GetPrincipalTagAttributeMapInput{
+		input := cognitoidentity.GetPrincipalTagAttributeMapInput{
 			IdentityPoolId:       aws.String(rs.Primary.Attributes["identity_pool_id"]),
 			IdentityProviderName: aws.String(rs.Primary.Attributes["identity_provider_name"]),
-		})
+		}
+		_, err := conn.GetPrincipalTagAttributeMap(ctx, &input)
 
 		return err
 	}
 }
 
-func testAccCheckPoolProviderPrincipalTagsDestroy(ctx context.Context) resource.TestCheckFunc {
+func testAccCheckPoolProviderPrincipalTagsDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		conn := acctest.Provider.Meta().(*conns.AWSClient).CognitoIdentityConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).CognitoIdentityClient(ctx)
 
 		for _, rs := range s.RootModule().Resources {
 			if rs.Type != "aws_cognito_identity_pool_provider_principal_tag" {
 				continue
 			}
 
-			_, err := conn.GetPrincipalTagAttributeMapWithContext(ctx, &cognitoidentity.GetPrincipalTagAttributeMapInput{
+			input := cognitoidentity.GetPrincipalTagAttributeMapInput{
 				IdentityPoolId:       aws.String(rs.Primary.Attributes["identity_pool_id"]),
 				IdentityProviderName: aws.String(rs.Primary.Attributes["identity_provider_name"]),
-			})
+			}
+			_, err := conn.GetPrincipalTagAttributeMap(ctx, &input)
 
 			if err != nil {
-				if tfawserr.ErrCodeEquals(err, cognitoidentity.ErrCodeResourceNotFoundException) {
+				if errs.IsA[*awstypes.ResourceNotFoundException](err) {
 					return nil
 				}
 				return err

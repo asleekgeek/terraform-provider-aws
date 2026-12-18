@@ -1,43 +1,57 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package flex
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/aws/arn"
-	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs/fwdiag"
 	fwtypes "github.com/hashicorp/terraform-provider-aws/internal/framework/types"
+	tfslices "github.com/hashicorp/terraform-provider-aws/internal/slices"
+	inttypes "github.com/hashicorp/terraform-provider-aws/internal/types"
 )
 
 // StringFromFramework converts a Framework String value to a string pointer.
 // A null String is converted to a nil string pointer.
-func StringFromFramework(_ context.Context, v types.String) *string {
-	if v.IsNull() || v.IsUnknown() {
+func StringFromFramework(ctx context.Context, v basetypes.StringValuable) *string {
+	if v.IsUnknown() {
 		return nil
 	}
-
-	return aws.String(v.ValueString())
+	val := fwdiag.Must(v.ToStringValue(ctx))
+	return val.ValueStringPointer()
 }
 
-// StringFromFramework converts a single Framework String value to a string pointer slice.
+// StringValueFromFramework converts a Framework String value to a string.
+// A null String is converted to an empty string.
+func StringValueFromFramework(ctx context.Context, v basetypes.StringValuable) string {
+	val := fwdiag.Must(v.ToStringValue(ctx))
+	return val.ValueString()
+}
+
+// StringSliceValueFromFramework converts a single Framework String value to a string slice.
 // A null String is converted to a nil slice.
-func StringSliceFromFramework(_ context.Context, v types.String) []*string {
+func StringSliceValueFromFramework(ctx context.Context, v basetypes.StringValuable) []string {
 	if v.IsNull() || v.IsUnknown() {
 		return nil
 	}
 
-	return aws.StringSlice([]string{v.ValueString()})
+	return []string{StringValueFromFramework(ctx, v)}
+}
+
+// StringToFramework converts a string pointer to a Framework String value.
+// A nil string pointer is converted to a null String.
+func StringToFramework(ctx context.Context, v *string) types.String {
+	return types.StringPointerValue(v)
 }
 
 // StringValueToFramework converts a string value to a Framework String value.
 // An empty string is converted to a null String.
-func StringValueToFramework[T ~string](_ context.Context, v T) types.String {
-	if v == "" {
+func StringValueToFramework[T tfslices.Stringable](ctx context.Context, v T) types.String {
+	if inttypes.IsZero(v) {
 		return types.StringNull()
 	}
 	return types.StringValue(string(v))
@@ -45,18 +59,8 @@ func StringValueToFramework[T ~string](_ context.Context, v T) types.String {
 
 // StringValueToFrameworkLegacy converts a string value to a Framework String value.
 // An empty string is left as an empty String.
-func StringValueToFrameworkLegacy[T ~string](_ context.Context, v T) types.String {
+func StringValueToFrameworkLegacy[T tfslices.Stringable](_ context.Context, v T) types.String {
 	return types.StringValue(string(v))
-}
-
-// StringToFramework converts a string pointer to a Framework String value.
-// A nil string pointer is converted to a null String.
-func StringToFramework(_ context.Context, v *string) types.String {
-	if v == nil {
-		return types.StringNull()
-	}
-
-	return types.StringValue(aws.ToString(v))
 }
 
 // StringToFrameworkLegacy converts a string pointer to a Framework String value.
@@ -65,50 +69,39 @@ func StringToFrameworkLegacy(_ context.Context, v *string) types.String {
 	return types.StringValue(aws.ToString(v))
 }
 
-// StringToFrameworkWithTransform converts a string pointer to a Framework String value.
-// A nil string pointer is converted to a null String.
-// A non-nil string pointer has its value transformed by `f`.
-func StringToFrameworkWithTransform(_ context.Context, v *string, f func(string) string) types.String {
-	if v == nil {
+// StringToFrameworkARN converts a string pointer to a Framework custom ARN value.
+// A nil string pointer is converted to a null ARN.
+func StringToFrameworkARN(ctx context.Context, v *string) fwtypes.ARN {
+	return StringToFrameworkValuable[fwtypes.ARN](ctx, v)
+}
+
+// StringToFrameworkValuable converts a string pointer to a Framework StringValuable value.
+// A nil string pointer is converted to a null StringValuable.
+func StringToFrameworkValuable[T basetypes.StringValuable](ctx context.Context, v *string) T {
+	var output T
+	typ := output.Type(ctx)
+	styp := typ.(basetypes.StringTypable)
+
+	sv := fwdiag.Must(styp.ValueFromString(ctx, types.StringPointerValue(v)))
+	return sv.(T)
+}
+
+func EmptyStringAsNull(v types.String) types.String {
+	if v.IsNull() || v.IsUnknown() {
+		return v
+	}
+
+	if v.ValueString() == "" {
 		return types.StringNull()
 	}
 
-	return types.StringValue(f(aws.ToString(v)))
+	return v
 }
 
-func ARNStringFromFramework(_ context.Context, v fwtypes.ARN) *string {
-	if v.IsNull() || v.IsUnknown() {
-		return nil
+func NullAsEmptyString(v types.String) types.String {
+	if v.IsNull() {
+		return types.StringValue("")
 	}
 
-	return aws.String(v.ValueARN().String())
-}
-
-func StringToFrameworkARN(ctx context.Context, v *string, diags *diag.Diagnostics) fwtypes.ARN {
-	if v == nil {
-		return fwtypes.ARNNull()
-	}
-
-	a, err := arn.Parse(aws.ToString(v))
-	if err != nil {
-		diags.AddError(
-			"Parsing Error",
-			fmt.Sprintf("String %s cannot be parsed as an ARN.", aws.ToString(v)),
-		)
-	}
-
-	return fwtypes.ARNValue(a)
-}
-
-func StringFromFrameworkLegacy(_ context.Context, v types.String) *string {
-	if v.IsNull() || v.IsUnknown() {
-		return nil
-	}
-
-	s := v.ValueString()
-	if s == "" {
-		return nil
-	}
-
-	return aws.String(s)
+	return v
 }

@@ -1,5 +1,7 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package kafka
 
@@ -12,22 +14,22 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kafka"
 	"github.com/aws/aws-sdk-go-v2/service/kafka/types"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	"github.com/hashicorp/terraform-provider-aws/internal/enum"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
 	"github.com/hashicorp/terraform-provider-aws/internal/flex"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tftags "github.com/hashicorp/terraform-provider-aws/internal/tags"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
-	"github.com/hashicorp/terraform-provider-aws/internal/verify"
 	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 // @SDKResource("aws_msk_vpc_connection", name="VPC Connection")
 // @Tags(identifierAttribute="id")
-func ResourceVPCConnection() *schema.Resource {
+// @Testing(tagsTest=false)
+func resourceVPCConnection() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceVPCConnectionCreate,
 		ReadWithoutTimeout:   resourceVPCConnectionRead,
@@ -38,66 +40,66 @@ func ResourceVPCConnection() *schema.Resource {
 			StateContext: schema.ImportStatePassthroughContext,
 		},
 
-		Schema: map[string]*schema.Schema{
-			"arn": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"authentication": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-			"client_subnets": {
-				Type:     schema.TypeSet,
-				Required: true,
-				ForceNew: true,
-				Elem:     &schema.Schema{Type: schema.TypeString},
-			},
-			"security_groups": {
-				Type:     schema.TypeSet,
-				Required: true,
-				ForceNew: true,
-				Elem:     &schema.Schema{Type: schema.TypeString},
-			},
-			names.AttrTags:    tftags.TagsSchema(),
-			names.AttrTagsAll: tftags.TagsSchemaComputed(),
-			"target_cluster_arn": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-			"vpc_id": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrARN: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"authentication": {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+				"client_subnets": {
+					Type:     schema.TypeSet,
+					Required: true,
+					ForceNew: true,
+					Elem:     &schema.Schema{Type: schema.TypeString},
+				},
+				names.AttrSecurityGroups: {
+					Type:     schema.TypeSet,
+					Required: true,
+					ForceNew: true,
+					Elem:     &schema.Schema{Type: schema.TypeString},
+				},
+				names.AttrTags:    tftags.TagsSchema(),
+				names.AttrTagsAll: tftags.TagsSchemaOptionalComputedWarnShouldBeComputedOnly(),
+				"target_cluster_arn": {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+				names.AttrVPCID: {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+			}
 		},
-
-		CustomizeDiff: verify.SetTagsDiff,
 	}
 }
 
-func resourceVPCConnectionCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceVPCConnectionCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
 	conn := meta.(*conns.AWSClient).KafkaClient(ctx)
 
-	in := &kafka.CreateVpcConnectionInput{
+	input := &kafka.CreateVpcConnectionInput{
 		Authentication:   aws.String(d.Get("authentication").(string)),
 		ClientSubnets:    flex.ExpandStringValueSet(d.Get("client_subnets").(*schema.Set)),
-		SecurityGroups:   flex.ExpandStringValueSet(d.Get("security_groups").(*schema.Set)),
-		Tags:             getTagsInV2(ctx),
+		SecurityGroups:   flex.ExpandStringValueSet(d.Get(names.AttrSecurityGroups).(*schema.Set)),
+		Tags:             getTagsIn(ctx),
 		TargetClusterArn: aws.String(d.Get("target_cluster_arn").(string)),
-		VpcId:            aws.String(d.Get("vpc_id").(string)),
+		VpcId:            aws.String(d.Get(names.AttrVPCID).(string)),
 	}
 
-	out, err := conn.CreateVpcConnection(ctx, in)
+	output, err := conn.CreateVpcConnection(ctx, input)
 
 	if err != nil {
 		return sdkdiag.AppendErrorf(diags, "creating MSK VPC Connection: %s", err)
 	}
 
-	d.SetId(aws.ToString(out.VpcConnectionArn))
+	d.SetId(aws.ToString(output.VpcConnectionArn))
 
 	if _, err := waitVPCConnectionCreated(ctx, conn, d.Id(), d.Timeout(schema.TimeoutCreate)); err != nil {
 		return sdkdiag.AppendErrorf(diags, "waiting for MSK VPC Connection (%s) create: %s", d.Id(), err)
@@ -106,13 +108,13 @@ func resourceVPCConnectionCreate(ctx context.Context, d *schema.ResourceData, me
 	return append(diags, resourceVPCConnectionRead(ctx, d, meta)...)
 }
 
-func resourceVPCConnectionRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceVPCConnectionRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
 	conn := meta.(*conns.AWSClient).KafkaClient(ctx)
 
-	out, err := FindVPCConnectionByARN(ctx, conn, d.Id())
+	output, err := findVPCConnectionByARN(ctx, conn, d.Id())
 
-	if !d.IsNewResource() && tfresource.NotFound(err) {
+	if !d.IsNewResource() && retry.NotFound(err) {
 		log.Printf("[WARN] MSK VPC Connection (%s) not found, removing from state", d.Id())
 		d.SetId("")
 		return diags
@@ -122,25 +124,27 @@ func resourceVPCConnectionRead(ctx context.Context, d *schema.ResourceData, meta
 		return sdkdiag.AppendErrorf(diags, "reading MSK VPC Connection (%s): %s", d.Id(), err)
 	}
 
-	d.Set("arn", out.VpcConnectionArn)
-	d.Set("authentication", out.Authentication)
-	d.Set("client_subnets", flex.FlattenStringValueSet(out.Subnets))
-	d.Set("security_groups", flex.FlattenStringValueSet(out.SecurityGroups))
-	d.Set("target_cluster_arn", out.TargetClusterArn)
-	d.Set("vpc_id", out.VpcId)
+	d.Set(names.AttrARN, output.VpcConnectionArn)
+	d.Set("authentication", output.Authentication)
+	d.Set("client_subnets", flex.FlattenStringValueSet(output.Subnets))
+	d.Set(names.AttrSecurityGroups, flex.FlattenStringValueSet(output.SecurityGroups))
+	d.Set("target_cluster_arn", output.TargetClusterArn)
+	d.Set(names.AttrVPCID, output.VpcId)
 
-	setTagsOutV2(ctx, out.Tags)
+	setTagsOut(ctx, output.Tags)
 
 	return diags
 }
 
-func resourceVPCConnectionUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceVPCConnectionUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
+
 	// Tags only.
+
 	return append(diags, resourceVPCConnectionRead(ctx, d, meta)...)
 }
 
-func resourceVPCConnectionDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceVPCConnectionDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
 	conn := meta.(*conns.AWSClient).KafkaClient(ctx)
 
@@ -168,15 +172,15 @@ func waitVPCConnectionCreated(ctx context.Context, conn *kafka.Client, id string
 	stateConf := &retry.StateChangeConf{
 		Pending:                   enum.Slice(types.VpcConnectionStateCreating),
 		Target:                    enum.Slice(types.VpcConnectionStateAvailable),
-		Refresh:                   statusVPCConnection(ctx, conn, id),
+		Refresh:                   statusVPCConnection(conn, id),
 		Timeout:                   timeout,
 		NotFoundChecks:            20,
 		ContinuousTargetOccurence: 2,
 	}
 
 	outputRaw, err := stateConf.WaitForStateContext(ctx)
-	if out, ok := outputRaw.(*kafka.DescribeVpcConnectionOutput); ok {
-		return out, err
+	if output, ok := outputRaw.(*kafka.DescribeVpcConnectionOutput); ok {
+		return output, err
 	}
 
 	return nil, err
@@ -186,23 +190,23 @@ func waitVPCConnectionDeleted(ctx context.Context, conn *kafka.Client, arn strin
 	stateConf := &retry.StateChangeConf{
 		Pending: enum.Slice(types.VpcConnectionStateAvailable, types.VpcConnectionStateInactive, types.VpcConnectionStateDeactivating, types.VpcConnectionStateDeleting),
 		Target:  []string{},
-		Refresh: statusVPCConnection(ctx, conn, arn),
+		Refresh: statusVPCConnection(conn, arn),
 		Timeout: timeout,
 	}
 
 	outputRaw, err := stateConf.WaitForStateContext(ctx)
-	if out, ok := outputRaw.(*kafka.DescribeVpcConnectionOutput); ok {
-		return out, err
+	if output, ok := outputRaw.(*kafka.DescribeVpcConnectionOutput); ok {
+		return output, err
 	}
 
 	return nil, err
 }
 
-func statusVPCConnection(ctx context.Context, conn *kafka.Client, arn string) retry.StateRefreshFunc {
-	return func() (interface{}, string, error) {
-		out, err := FindVPCConnectionByARN(ctx, conn, arn)
+func statusVPCConnection(conn *kafka.Client, arn string) retry.StateRefreshFunc {
+	return func(ctx context.Context) (any, string, error) {
+		output, err := findVPCConnectionByARN(ctx, conn, arn)
 
-		if tfresource.NotFound(err) {
+		if retry.NotFound(err) {
 			return nil, "", nil
 		}
 
@@ -210,21 +214,20 @@ func statusVPCConnection(ctx context.Context, conn *kafka.Client, arn string) re
 			return nil, "", err
 		}
 
-		return out, string(out.State), nil
+		return output, string(output.State), nil
 	}
 }
 
-func FindVPCConnectionByARN(ctx context.Context, conn *kafka.Client, arn string) (*kafka.DescribeVpcConnectionOutput, error) {
-	in := &kafka.DescribeVpcConnectionInput{
+func findVPCConnectionByARN(ctx context.Context, conn *kafka.Client, arn string) (*kafka.DescribeVpcConnectionOutput, error) {
+	input := &kafka.DescribeVpcConnectionInput{
 		Arn: aws.String(arn),
 	}
 
-	out, err := conn.DescribeVpcConnection(ctx, in)
+	output, err := conn.DescribeVpcConnection(ctx, input)
 
 	if errs.IsA[*types.NotFoundException](err) {
 		return nil, &retry.NotFoundError{
-			LastError:   err,
-			LastRequest: in,
+			LastError: err,
 		}
 	}
 
@@ -232,9 +235,9 @@ func FindVPCConnectionByARN(ctx context.Context, conn *kafka.Client, arn string)
 		return nil, err
 	}
 
-	if out == nil {
-		return nil, tfresource.NewEmptyResultError(in)
+	if output == nil {
+		return nil, tfresource.NewEmptyResultError()
 	}
 
-	return out, nil
+	return output, nil
 }

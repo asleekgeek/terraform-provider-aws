@@ -1,28 +1,29 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package ecrpublic
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"log"
 	"time"
 
-	"github.com/YakDriver/regexache"
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/ecrpublic"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ecrpublic"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/ecrpublic/types"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
-	"github.com/hashicorp/terraform-provider-aws/internal/flex"
+	lazyvalidation "github.com/hashicorp/terraform-provider-aws/internal/sdkv2/validation/lazy"
 	tftags "github.com/hashicorp/terraform-provider-aws/internal/tags"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	inttypes "github.com/hashicorp/terraform-provider-aws/internal/types"
 	"github.com/hashicorp/terraform-provider-aws/internal/verify"
 	"github.com/hashicorp/terraform-provider-aws/names"
 )
@@ -39,105 +40,105 @@ func ResourceRepository() *schema.Resource {
 			StateContext: schema.ImportStatePassthroughContext,
 		},
 
-		CustomizeDiff: verify.SetTagsDiff,
-
 		Timeouts: &schema.ResourceTimeout{
 			Delete: schema.DefaultTimeout(20 * time.Minute),
 		},
 
-		Schema: map[string]*schema.Schema{
-			"repository_name": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-				ValidateFunc: validation.All(
-					validation.StringLenBetween(2, 205),
-					validation.StringMatch(regexache.MustCompile(`(?:[a-z0-9]+(?:[._-][a-z0-9]+)*/)*[a-z0-9]+(?:[._-][a-z0-9]+)*`), "see: https://docs.aws.amazon.com/AmazonECRPublic/latest/APIReference/API_CreateRepository.html#API_CreateRepository_RequestSyntax"),
-				),
-			},
-			"catalog_data": {
-				Type:     schema.TypeList,
-				MaxItems: 1,
-				Optional: true,
-				Elem: &schema.Resource{
-					Schema: map[string]*schema.Schema{
-						"about_text": {
-							Type:         schema.TypeString,
-							Optional:     true,
-							ValidateFunc: validation.StringLenBetween(0, 10240),
-						},
-						"architectures": {
-							Type:     schema.TypeSet,
-							Optional: true,
-							MaxItems: 50,
-							Elem: &schema.Schema{
-								Type: schema.TypeString,
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrRepositoryName: {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+					ValidateFunc: validation.All(
+						validation.StringLenBetween(2, 205),
+						lazyvalidation.StringMatch(`(?:[0-9a-z]+(?:[._-][0-9a-z]+)*/)*[0-9a-z]+(?:[._-][0-9a-z]+)*`, "see: https://docs.aws.amazon.com/AmazonECRPublic/latest/APIReference/API_CreateRepository.html#API_CreateRepository_RequestSyntax"),
+					),
+				},
+				"catalog_data": {
+					Type:     schema.TypeList,
+					MaxItems: 1,
+					Optional: true,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							"about_text": {
+								Type:         schema.TypeString,
+								Optional:     true,
+								ValidateFunc: validation.StringLenBetween(0, 10240),
 							},
-						},
-						"description": {
-							Type:         schema.TypeString,
-							Optional:     true,
-							ValidateFunc: validation.StringLenBetween(0, 1024),
-						},
-						"logo_image_blob": {
-							Type:     schema.TypeString,
-							Optional: true,
-							Computed: true,
-						},
-						"operating_systems": {
-							Type:     schema.TypeSet,
-							Optional: true,
-							MaxItems: 50,
-							Elem: &schema.Schema{
-								Type: schema.TypeString,
+							"architectures": {
+								Type:     schema.TypeSet,
+								Optional: true,
+								MaxItems: 50,
+								Elem: &schema.Schema{
+									Type: schema.TypeString,
+								},
 							},
-						},
-						"usage_text": {
-							Type:         schema.TypeString,
-							Optional:     true,
-							ValidateFunc: validation.StringLenBetween(0, 10240),
+							names.AttrDescription: {
+								Type:         schema.TypeString,
+								Optional:     true,
+								ValidateFunc: validation.StringLenBetween(0, 1024),
+							},
+							"logo_image_blob": {
+								Type:     schema.TypeString,
+								Optional: true,
+								Computed: true,
+							},
+							"operating_systems": {
+								Type:     schema.TypeSet,
+								Optional: true,
+								MaxItems: 50,
+								Elem: &schema.Schema{
+									Type: schema.TypeString,
+								},
+							},
+							"usage_text": {
+								Type:         schema.TypeString,
+								Optional:     true,
+								ValidateFunc: validation.StringLenBetween(0, 10240),
+							},
 						},
 					},
+					DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
 				},
-				DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
-			},
-			"force_destroy": {
-				Type:     schema.TypeBool,
-				Optional: true,
-				Default:  false,
-			},
-			"registry_id": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"arn": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"repository_uri": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			names.AttrTags:    tftags.TagsSchema(),
-			names.AttrTagsAll: tftags.TagsSchemaComputed(),
+				names.AttrForceDestroy: {
+					Type:     schema.TypeBool,
+					Optional: true,
+					Default:  false,
+				},
+				"registry_id": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				names.AttrARN: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"repository_uri": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				names.AttrTags:    tftags.TagsSchema(),
+				names.AttrTagsAll: tftags.TagsSchemaOptionalComputedWarnShouldBeComputedOnly(),
+			}
 		},
 	}
 }
 
-func resourceRepositoryCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceRepositoryCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).ECRPublicConn(ctx)
+	conn := meta.(*conns.AWSClient).ECRPublicClient(ctx)
 
 	input := ecrpublic.CreateRepositoryInput{
-		RepositoryName: aws.String(d.Get("repository_name").(string)),
+		RepositoryName: aws.String(d.Get(names.AttrRepositoryName).(string)),
 		Tags:           getTagsIn(ctx),
 	}
 
-	if v, ok := d.GetOk("catalog_data"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
-		input.CatalogData = expandRepositoryCatalogData(v.([]interface{})[0].(map[string]interface{}))
+	if v, ok := d.GetOk("catalog_data"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+		input.CatalogData = expandRepositoryCatalogData(v.([]any)[0].(map[string]any))
 	}
 
-	out, err := conn.CreateRepositoryWithContext(ctx, &input)
+	out, err := conn.CreateRepository(ctx, &input)
 	if err != nil {
 		return sdkdiag.AppendErrorf(diags, "creating ECR Public repository: %s", err)
 	}
@@ -148,40 +149,37 @@ func resourceRepositoryCreate(ctx context.Context, d *schema.ResourceData, meta 
 
 	repository := out.Repository
 
-	log.Printf("[DEBUG] ECR Public repository created: %q", aws.StringValue(repository.RepositoryArn))
+	log.Printf("[DEBUG] ECR Public repository created: %q", aws.ToString(repository.RepositoryArn))
 
-	d.SetId(aws.StringValue(repository.RepositoryName))
+	d.SetId(aws.ToString(repository.RepositoryName))
 
 	return append(diags, resourceRepositoryRead(ctx, d, meta)...)
 }
 
-func resourceRepositoryRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceRepositoryRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).ECRPublicConn(ctx)
+	conn := meta.(*conns.AWSClient).ECRPublicClient(ctx)
 
 	log.Printf("[DEBUG] Reading ECR Public repository %s", d.Id())
 	var out *ecrpublic.DescribeRepositoriesOutput
 	input := &ecrpublic.DescribeRepositoriesInput{
-		RepositoryNames: aws.StringSlice([]string{d.Id()}),
+		RepositoryNames: []string{d.Id()},
 	}
 
 	var err error
-	err = retry.RetryContext(ctx, 1*time.Minute, func() *retry.RetryError {
-		out, err = conn.DescribeRepositoriesWithContext(ctx, input)
-		if d.IsNewResource() && tfawserr.ErrCodeEquals(err, ecrpublic.ErrCodeRepositoryNotFoundException) {
-			return retry.RetryableError(err)
+	err = tfresource.Retry(ctx, 1*time.Minute, func(ctx context.Context) *tfresource.RetryError {
+		out, err = conn.DescribeRepositories(ctx, input)
+		if d.IsNewResource() && errs.IsA[*awstypes.RepositoryNotFoundException](err) {
+			return tfresource.RetryableError(err)
 		}
+
 		if err != nil {
-			return retry.NonRetryableError(err)
+			return tfresource.NonRetryableError(err)
 		}
 		return nil
 	})
 
-	if tfresource.TimedOut(err) {
-		out, err = conn.DescribeRepositoriesWithContext(ctx, input)
-	}
-
-	if !d.IsNewResource() && tfawserr.ErrCodeEquals(err, ecrpublic.ErrCodeRepositoryNotFoundException) {
+	if !d.IsNewResource() && errs.IsA[*awstypes.RepositoryNotFoundException](err) {
 		log.Printf("[WARN] ECR Public Repository (%s) not found, removing from state", d.Id())
 		d.SetId("")
 		return diags
@@ -191,21 +189,21 @@ func resourceRepositoryRead(ctx context.Context, d *schema.ResourceData, meta in
 		return sdkdiag.AppendErrorf(diags, "reading ECR Public repository: %s", err)
 	}
 
-	if out == nil || len(out.Repositories) == 0 || out.Repositories[0] == nil {
+	if out == nil || len(out.Repositories) == 0 {
 		return sdkdiag.AppendErrorf(diags, "reading ECR Public Repository (%s): empty response", d.Id())
 	}
 
 	repository := out.Repositories[0]
 
-	d.Set("repository_name", d.Id())
+	d.Set(names.AttrRepositoryName, d.Id())
 	d.Set("registry_id", repository.RegistryId)
-	d.Set("arn", repository.RepositoryArn)
+	d.Set(names.AttrARN, repository.RepositoryArn)
 	d.Set("repository_uri", repository.RepositoryUri)
 
-	if v, ok := d.GetOk("force_destroy"); ok {
-		d.Set("force_destroy", v.(bool))
+	if v, ok := d.GetOk(names.AttrForceDestroy); ok {
+		d.Set(names.AttrForceDestroy, v.(bool))
 	} else {
-		d.Set("force_destroy", false)
+		d.Set(names.AttrForceDestroy, false)
 	}
 
 	var catalogOut *ecrpublic.GetRepositoryCatalogDataOutput
@@ -214,7 +212,7 @@ func resourceRepositoryRead(ctx context.Context, d *schema.ResourceData, meta in
 		RegistryId:     repository.RegistryId,
 	}
 
-	catalogOut, err = conn.GetRepositoryCatalogDataWithContext(ctx, catalogInput)
+	catalogOut, err = conn.GetRepositoryCatalogData(ctx, catalogInput)
 
 	if err != nil {
 		return sdkdiag.AppendErrorf(diags, "reading catalog data for ECR Public repository: %s", err)
@@ -222,13 +220,13 @@ func resourceRepositoryRead(ctx context.Context, d *schema.ResourceData, meta in
 
 	if catalogOut != nil {
 		flatCatalogData := flattenRepositoryCatalogData(catalogOut)
-		if catalogData, ok := d.GetOk("catalog_data"); ok && len(catalogData.([]interface{})) > 0 && catalogData.([]interface{})[0] != nil {
-			catalogDataMap := catalogData.([]interface{})[0].(map[string]interface{})
+		if catalogData, ok := d.GetOk("catalog_data"); ok && len(catalogData.([]any)) > 0 && catalogData.([]any)[0] != nil {
+			catalogDataMap := catalogData.([]any)[0].(map[string]any)
 			if v, ok := catalogDataMap["logo_image_blob"].(string); ok && len(v) > 0 {
 				flatCatalogData["logo_image_blob"] = v
 			}
 		}
-		d.Set("catalog_data", []interface{}{flatCatalogData})
+		d.Set("catalog_data", []any{flatCatalogData})
 	} else {
 		d.Set("catalog_data", nil)
 	}
@@ -236,24 +234,25 @@ func resourceRepositoryRead(ctx context.Context, d *schema.ResourceData, meta in
 	return diags
 }
 
-func resourceRepositoryDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceRepositoryDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).ECRPublicConn(ctx)
+	conn := meta.(*conns.AWSClient).ECRPublicClient(ctx)
 
 	deleteInput := &ecrpublic.DeleteRepositoryInput{
 		RepositoryName: aws.String(d.Id()),
 		RegistryId:     aws.String(d.Get("registry_id").(string)),
 	}
 
-	if v, ok := d.GetOk("force_destroy"); ok {
-		deleteInput.Force = aws.Bool(v.(bool))
+	if v, ok := d.GetOk(names.AttrForceDestroy); ok {
+		force := v.(bool)
+		deleteInput.Force = aws.ToBool(&force)
 	}
 
 	log.Printf("[DEBUG] Deleting ECR Public Repository: (%s)", d.Id())
-	_, err := conn.DeleteRepositoryWithContext(ctx, deleteInput)
+	_, err := conn.DeleteRepository(ctx, deleteInput)
 
 	if err != nil {
-		if tfawserr.ErrCodeEquals(err, ecrpublic.ErrCodeRepositoryNotFoundException) {
+		if errs.IsA[*awstypes.RepositoryNotFoundException](err) {
 			return diags
 		}
 		return sdkdiag.AppendErrorf(diags, "deleting ECR Public repository: %s", err)
@@ -261,24 +260,21 @@ func resourceRepositoryDelete(ctx context.Context, d *schema.ResourceData, meta 
 
 	log.Printf("[DEBUG] Waiting for ECR Public Repository %q to be deleted", d.Id())
 	input := &ecrpublic.DescribeRepositoriesInput{
-		RepositoryNames: aws.StringSlice([]string{d.Id()}),
+		RepositoryNames: []string{d.Id()},
 	}
-	err = retry.RetryContext(ctx, d.Timeout(schema.TimeoutDelete), func() *retry.RetryError {
-		_, err = conn.DescribeRepositoriesWithContext(ctx, input)
+	err = tfresource.Retry(ctx, d.Timeout(schema.TimeoutDelete), func(ctx context.Context) *tfresource.RetryError {
+		_, err = conn.DescribeRepositories(ctx, input)
 		if err != nil {
-			if tfawserr.ErrCodeEquals(err, ecrpublic.ErrCodeRepositoryNotFoundException) {
+			if errs.IsA[*awstypes.RepositoryNotFoundException](err) {
 				return nil
 			}
-			return retry.NonRetryableError(err)
+			return tfresource.NonRetryableError(err)
 		}
 
-		return retry.RetryableError(fmt.Errorf("%q: Timeout while waiting for the ECR Public Repository to be deleted", d.Id()))
+		return tfresource.RetryableError(fmt.Errorf("%q: Timeout while waiting for the ECR Public Repository to be deleted", d.Id()))
 	})
-	if tfresource.TimedOut(err) {
-		_, err = conn.DescribeRepositoriesWithContext(ctx, input)
-	}
 
-	if tfawserr.ErrCodeEquals(err, ecrpublic.ErrCodeRepositoryNotFoundException) {
+	if errs.IsA[*awstypes.RepositoryNotFoundException](err) {
 		return diags
 	}
 
@@ -286,14 +282,14 @@ func resourceRepositoryDelete(ctx context.Context, d *schema.ResourceData, meta 
 		return sdkdiag.AppendErrorf(diags, "deleting ECR Public repository: %s", err)
 	}
 
-	log.Printf("[DEBUG] repository %q deleted.", d.Get("repository_name").(string))
+	log.Printf("[DEBUG] repository %q deleted.", d.Get(names.AttrRepositoryName).(string))
 
 	return diags
 }
 
-func resourceRepositoryUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceRepositoryUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).ECRPublicConn(ctx)
+	conn := meta.(*conns.AWSClient).ECRPublicClient(ctx)
 
 	if d.HasChange("catalog_data") {
 		if err := resourceRepositoryUpdateCatalogData(ctx, conn, d); err != nil {
@@ -304,64 +300,71 @@ func resourceRepositoryUpdate(ctx context.Context, d *schema.ResourceData, meta 
 	return append(diags, resourceRepositoryRead(ctx, d, meta)...)
 }
 
-func flattenRepositoryCatalogData(apiObject *ecrpublic.GetRepositoryCatalogDataOutput) map[string]interface{} {
+func flattenRepositoryCatalogData(apiObject *ecrpublic.GetRepositoryCatalogDataOutput) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
 	catalogData := apiObject.CatalogData
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := catalogData.AboutText; v != nil {
-		tfMap["about_text"] = aws.StringValue(v)
+		tfMap["about_text"] = aws.ToString(v)
 	}
 
 	if v := catalogData.Architectures; v != nil {
-		tfMap["architectures"] = aws.StringValueSlice(v)
+		tfMap["architectures"] = v
 	}
 
 	if v := catalogData.Description; v != nil {
-		tfMap["description"] = aws.StringValue(v)
+		tfMap[names.AttrDescription] = aws.ToString(v)
 	}
 
 	if v := catalogData.OperatingSystems; v != nil {
-		tfMap["operating_systems"] = aws.StringValueSlice(v)
+		tfMap["operating_systems"] = v
 	}
 
 	if v := catalogData.UsageText; v != nil {
-		tfMap["usage_text"] = aws.StringValue(v)
+		tfMap["usage_text"] = aws.ToString(v)
 	}
 
 	return tfMap
 }
 
-func expandRepositoryCatalogData(tfMap map[string]interface{}) *ecrpublic.RepositoryCatalogDataInput {
+func expandRepositoryCatalogData(tfMap map[string]any) *awstypes.RepositoryCatalogDataInput {
 	if tfMap == nil {
 		return nil
 	}
 
-	repositoryCatalogDataInput := &ecrpublic.RepositoryCatalogDataInput{}
+	repositoryCatalogDataInput := &awstypes.RepositoryCatalogDataInput{}
 
 	if v, ok := tfMap["about_text"].(string); ok && v != "" {
 		repositoryCatalogDataInput.AboutText = aws.String(v)
 	}
 
 	if v, ok := tfMap["architectures"].(*schema.Set); ok {
-		repositoryCatalogDataInput.Architectures = flex.ExpandStringSet(v)
+		architectures := make([]string, v.Len())
+		for i, val := range v.List() {
+			architectures[i] = val.(string)
+		}
+		repositoryCatalogDataInput.Architectures = architectures
 	}
 
-	if v, ok := tfMap["description"].(string); ok && v != "" {
+	if v, ok := tfMap[names.AttrDescription].(string); ok && v != "" {
 		repositoryCatalogDataInput.Description = aws.String(v)
 	}
 
 	if v, ok := tfMap["logo_image_blob"].(string); ok && len(v) > 0 {
-		data, _ := base64.StdEncoding.DecodeString(v)
-		repositoryCatalogDataInput.LogoImageBlob = data
+		repositoryCatalogDataInput.LogoImageBlob = inttypes.MustBase64Decode(v)
 	}
 
 	if v, ok := tfMap["operating_systems"].(*schema.Set); ok {
-		repositoryCatalogDataInput.OperatingSystems = flex.ExpandStringSet(v)
+		operatingSystems := make([]string, v.Len())
+		for i, val := range v.List() {
+			operatingSystems[i] = val.(string)
+		}
+		repositoryCatalogDataInput.OperatingSystems = operatingSystems
 	}
 
 	if v, ok := tfMap["usage_text"].(string); ok && v != "" {
@@ -371,19 +374,19 @@ func expandRepositoryCatalogData(tfMap map[string]interface{}) *ecrpublic.Reposi
 	return repositoryCatalogDataInput
 }
 
-func resourceRepositoryUpdateCatalogData(ctx context.Context, conn *ecrpublic.ECRPublic, d *schema.ResourceData) error {
+func resourceRepositoryUpdateCatalogData(ctx context.Context, conn *ecrpublic.Client, d *schema.ResourceData) error {
 	if d.HasChange("catalog_data") {
-		if v, ok := d.GetOk("catalog_data"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
+		if v, ok := d.GetOk("catalog_data"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
 			input := ecrpublic.PutRepositoryCatalogDataInput{
 				RepositoryName: aws.String(d.Id()),
 				RegistryId:     aws.String(d.Get("registry_id").(string)),
-				CatalogData:    expandRepositoryCatalogData(v.([]interface{})[0].(map[string]interface{})),
+				CatalogData:    expandRepositoryCatalogData(v.([]any)[0].(map[string]any)),
 			}
 
-			_, err := conn.PutRepositoryCatalogDataWithContext(ctx, &input)
+			_, err := conn.PutRepositoryCatalogData(ctx, &input)
 
 			if err != nil {
-				return fmt.Errorf("updating catalog data for repository(%s): %s", d.Id(), err)
+				return fmt.Errorf("updating catalog data for repository (%s): %w", d.Id(), err)
 			}
 		}
 	}

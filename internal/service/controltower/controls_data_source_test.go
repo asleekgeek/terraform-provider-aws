@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package controltower_test
@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/service/cloudtrail"
-	"github.com/aws/aws-sdk-go/service/controltower"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
+	tfcloudtrail "github.com/hashicorp/terraform-provider-aws/internal/service/cloudtrail"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccControlTowerControlsDataSource_basic(t *testing.T) {
@@ -20,13 +20,13 @@ func TestAccControlTowerControlsDataSource_basic(t *testing.T) {
 	dataSourceName := "data.aws_controltower_controls.test"
 	ouName := "Security"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			acctest.PreCheckOrganizationManagementAccount(ctx, t)
 			testAccPreCheck(ctx, t)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, controltower.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.ControlTowerServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -40,39 +40,16 @@ func TestAccControlTowerControlsDataSource_basic(t *testing.T) {
 }
 
 func testAccPreCheck(ctx context.Context, t *testing.T) {
-	// leverage the control tower created "aws-controltower-BaselineCloudTrail" to confirm control tower is deployed
-	var trails []string
-	conn := acctest.Provider.Meta().(*conns.AWSClient).CloudTrailConn(ctx)
+	// Leverage the Control Tower created "aws-controltower-BaselineCloudTrail" to confirm Control Tower is deployed.
+	conn := acctest.ProviderMeta(ctx, t).CloudTrailClient(ctx)
+	_, err := tfcloudtrail.FindTrailInfoByName(ctx, conn, "aws-controltower-BaselineCloudTrail")
 
-	input := &cloudtrail.ListTrailsInput{}
-	err := conn.ListTrailsPagesWithContext(ctx, input, func(page *cloudtrail.ListTrailsOutput, lastPage bool) bool {
-		if page == nil {
-			return !lastPage
-		}
-
-		for _, trail := range page.Trails {
-			if trail == nil {
-				continue
-			}
-			trails = append(trails, *trail.Name)
-		}
-
-		return !lastPage
-	})
+	if retry.NotFound(err) {
+		t.Skip("skipping since Control Tower not found")
+	}
 
 	if err != nil {
 		t.Fatalf("unexpected PreCheck error: %s", err)
-	}
-
-	// Ensure there is a Control Tower trail
-	ctTrail := false
-	for _, t := range trails {
-		if t == "aws-controltower-BaselineCloudTrail" {
-			ctTrail = true
-		}
-	}
-	if !ctTrail {
-		t.Skip("skipping since Control Tower not found")
 	}
 }
 

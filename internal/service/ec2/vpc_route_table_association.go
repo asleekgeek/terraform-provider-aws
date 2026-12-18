@@ -1,5 +1,7 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package ec2
 
@@ -10,18 +12,30 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/ec2"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/hashicorp/aws-sdk-go-base/v2/tfawserr"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
+	"github.com/hashicorp/terraform-provider-aws/internal/provider/sdkv2/importer"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-// @SDKResource("aws_route_table_association")
-func ResourceRouteTableAssociation() *schema.Resource {
+// @SDKResource("aws_route_table_association", name="Route Table Association")
+// @IdentityAttribute("id")
+// @MutableIdentity
+// @CustomImport
+// @Testing(existsType="github.com/aws/aws-sdk-go-v2/service/ec2/types;awstypes;awstypes.RouteTableAssociation")
+// @Testing(importStateIdFunc=testAccRouteTabAssocImportStateIdFunc)
+// @Testing(generator=false)
+// @Testing(preIdentityVersion="v6.39.0")
+// @Testing(identityTestCases="subnet;gateway")
+func resourceRouteTableAssociation() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceRouteTableAssociationCreate,
 		ReadWithoutTimeout:   resourceRouteTableAssociationRead,
@@ -37,30 +51,32 @@ func ResourceRouteTableAssociation() *schema.Resource {
 			Delete: schema.DefaultTimeout(5 * time.Minute),
 		},
 
-		Schema: map[string]*schema.Schema{
-			"gateway_id": {
-				Type:         schema.TypeString,
-				Optional:     true,
-				ForceNew:     true,
-				ExactlyOneOf: []string{"subnet_id", "gateway_id"},
-			},
-			"route_table_id": {
-				Type:     schema.TypeString,
-				Required: true,
-			},
-			"subnet_id": {
-				Type:         schema.TypeString,
-				Optional:     true,
-				ForceNew:     true,
-				ExactlyOneOf: []string{"subnet_id", "gateway_id"},
-			},
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				"gateway_id": {
+					Type:         schema.TypeString,
+					Optional:     true,
+					ForceNew:     true,
+					ExactlyOneOf: []string{names.AttrSubnetID, "gateway_id"},
+				},
+				"route_table_id": {
+					Type:     schema.TypeString,
+					Required: true,
+				},
+				names.AttrSubnetID: {
+					Type:         schema.TypeString,
+					Optional:     true,
+					ForceNew:     true,
+					ExactlyOneOf: []string{names.AttrSubnetID, "gateway_id"},
+				},
+			}
 		},
 	}
 }
 
-func resourceRouteTableAssociationCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceRouteTableAssociationCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).EC2Conn(ctx)
+	conn := meta.(*conns.AWSClient).EC2Client(ctx)
 
 	routeTableID := d.Get("route_table_id").(string)
 	input := &ec2.AssociateRouteTableInput{
@@ -71,13 +87,13 @@ func resourceRouteTableAssociationCreate(ctx context.Context, d *schema.Resource
 		input.GatewayId = aws.String(v.(string))
 	}
 
-	if v, ok := d.GetOk("subnet_id"); ok {
+	if v, ok := d.GetOk(names.AttrSubnetID); ok {
 		input.SubnetId = aws.String(v.(string))
 	}
 
 	output, err := tfresource.RetryWhenAWSErrCodeEquals(ctx, ec2PropagationTimeout,
-		func() (interface{}, error) {
-			return conn.AssociateRouteTableWithContext(ctx, input)
+		func(ctx context.Context) (any, error) {
+			return conn.AssociateRouteTable(ctx, input)
 		},
 		errCodeInvalidRouteTableIDNotFound,
 	)
@@ -86,24 +102,24 @@ func resourceRouteTableAssociationCreate(ctx context.Context, d *schema.Resource
 		return sdkdiag.AppendErrorf(diags, "creating Route Table (%s) Association: %s", routeTableID, err)
 	}
 
-	d.SetId(aws.StringValue(output.(*ec2.AssociateRouteTableOutput).AssociationId))
+	d.SetId(aws.ToString(output.(*ec2.AssociateRouteTableOutput).AssociationId))
 
-	if _, err := WaitRouteTableAssociationCreated(ctx, conn, d.Id(), d.Timeout(schema.TimeoutCreate)); err != nil {
+	if _, err := waitRouteTableAssociationCreated(ctx, conn, d.Id(), d.Timeout(schema.TimeoutCreate)); err != nil {
 		return sdkdiag.AppendErrorf(diags, "waiting for Route Table Association (%s) create: %s", d.Id(), err)
 	}
 
 	return append(diags, resourceRouteTableAssociationRead(ctx, d, meta)...)
 }
 
-func resourceRouteTableAssociationRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceRouteTableAssociationRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).EC2Conn(ctx)
+	conn := meta.(*conns.AWSClient).EC2Client(ctx)
 
-	outputRaw, err := tfresource.RetryWhenNewResourceNotFound(ctx, ec2PropagationTimeout, func() (interface{}, error) {
-		return FindRouteTableAssociationByID(ctx, conn, d.Id())
+	association, err := tfresource.RetryWhenNewResourceNotFound(ctx, ec2PropagationTimeout, func(ctx context.Context) (*awstypes.RouteTableAssociation, error) {
+		return findRouteTableAssociationByID(ctx, conn, d.Id())
 	}, d.IsNewResource())
 
-	if !d.IsNewResource() && tfresource.NotFound(err) {
+	if !d.IsNewResource() && retry.NotFound(err) {
 		log.Printf("[WARN] Route Table Association (%s) not found, removing from state", d.Id())
 		d.SetId("")
 		return diags
@@ -113,26 +129,27 @@ func resourceRouteTableAssociationRead(ctx context.Context, d *schema.ResourceDa
 		return sdkdiag.AppendErrorf(diags, "reading Route Table Association (%s): %s", d.Id(), err)
 	}
 
-	association := outputRaw.(*ec2.RouteTableAssociation)
-
-	d.Set("gateway_id", association.GatewayId)
-	d.Set("route_table_id", association.RouteTableId)
-	d.Set("subnet_id", association.SubnetId)
+	resourceRouteTableAssociationFlatten(association, d)
 
 	return diags
 }
 
-func resourceRouteTableAssociationUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceRouteTableAssociationFlatten(association *awstypes.RouteTableAssociation, d *schema.ResourceData) {
+	d.Set("gateway_id", association.GatewayId)
+	d.Set("route_table_id", association.RouteTableId)
+	d.Set(names.AttrSubnetID, association.SubnetId)
+}
+
+func resourceRouteTableAssociationUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).EC2Conn(ctx)
+	conn := meta.(*conns.AWSClient).EC2Client(ctx)
 
 	input := &ec2.ReplaceRouteTableAssociationInput{
 		AssociationId: aws.String(d.Id()),
 		RouteTableId:  aws.String(d.Get("route_table_id").(string)),
 	}
 
-	log.Printf("[DEBUG] Updating Route Table Association: %s", input)
-	output, err := conn.ReplaceRouteTableAssociationWithContext(ctx, input)
+	output, err := conn.ReplaceRouteTableAssociation(ctx, input)
 
 	// This whole thing with the resource ID being changed on update seems unsustainable.
 	// Keeping it here for backwards compatibility...
@@ -149,18 +166,18 @@ func resourceRouteTableAssociationUpdate(ctx context.Context, d *schema.Resource
 	// I don't think we'll ever reach this code for a subnet/gateway route table association.
 	// It would only come in to play for a VPC main route table association.
 
-	d.SetId(aws.StringValue(output.NewAssociationId))
+	d.SetId(aws.ToString(output.NewAssociationId))
 
-	if _, err := WaitRouteTableAssociationUpdated(ctx, conn, d.Id(), d.Timeout(schema.TimeoutUpdate)); err != nil {
+	if _, err := waitRouteTableAssociationUpdated(ctx, conn, d.Id(), d.Timeout(schema.TimeoutUpdate)); err != nil {
 		return sdkdiag.AppendErrorf(diags, "waiting for Route Table Association (%s) update: %s", d.Id(), err)
 	}
 
 	return append(diags, resourceRouteTableAssociationRead(ctx, d, meta)...)
 }
 
-func resourceRouteTableAssociationDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceRouteTableAssociationDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).EC2Conn(ctx)
+	conn := meta.(*conns.AWSClient).EC2Client(ctx)
 
 	if err := routeTableAssociationDelete(ctx, conn, d.Id(), d.Timeout(schema.TimeoutDelete)); err != nil {
 		return sdkdiag.AppendFromErr(diags, err)
@@ -168,10 +185,19 @@ func resourceRouteTableAssociationDelete(ctx context.Context, d *schema.Resource
 	return diags
 }
 
-func resourceRouteTableAssociationImport(ctx context.Context, d *schema.ResourceData, meta interface{}) ([]*schema.ResourceData, error) {
+func resourceRouteTableAssociationImport(ctx context.Context, d *schema.ResourceData, meta any) ([]*schema.ResourceData, error) {
+	// If we're importing by Resource Identity, we can use the standard import logic.
+	if d.Id() == "" {
+		if err := importer.Import(ctx, d, meta); err != nil {
+			return nil, err
+		}
+		return []*schema.ResourceData{d}, nil
+	}
+
+	// Otherwise, we need to parse the import ID and find the association ID based on the route table and target IDs.
 	parts := strings.Split(d.Id(), "/")
 	if len(parts) != 2 {
-		return []*schema.ResourceData{}, fmt.Errorf("Unexpected format for import: %s. Use 'subnet ID/route table ID' or 'gateway ID/route table ID", d.Id())
+		return nil, fmt.Errorf("Unexpected format for import: %s. Use 'subnet ID/route table ID' or 'gateway ID/route table ID", d.Id())
 	}
 
 	targetID := parts[0]
@@ -179,9 +205,9 @@ func resourceRouteTableAssociationImport(ctx context.Context, d *schema.Resource
 
 	log.Printf("[DEBUG] Importing route table association, target: %s, route table: %s", targetID, routeTableID)
 
-	conn := meta.(*conns.AWSClient).EC2Conn(ctx)
+	conn := meta.(*conns.AWSClient).EC2Client(ctx)
 
-	routeTable, err := FindRouteTableByID(ctx, conn, routeTableID)
+	routeTable, err := findRouteTableByID(ctx, conn, routeTableID)
 
 	if err != nil {
 		return nil, err
@@ -190,16 +216,14 @@ func resourceRouteTableAssociationImport(ctx context.Context, d *schema.Resource
 	var associationID string
 
 	for _, association := range routeTable.Associations {
-		if aws.StringValue(association.SubnetId) == targetID {
-			d.Set("subnet_id", targetID)
-			associationID = aws.StringValue(association.RouteTableAssociationId)
+		if aws.ToString(association.SubnetId) == targetID {
+			associationID = aws.ToString(association.RouteTableAssociationId)
 
 			break
 		}
 
-		if aws.StringValue(association.GatewayId) == targetID {
-			d.Set("gateway_id", targetID)
-			associationID = aws.StringValue(association.RouteTableAssociationId)
+		if aws.ToString(association.GatewayId) == targetID {
+			associationID = aws.ToString(association.RouteTableAssociationId)
 
 			break
 		}
@@ -210,17 +234,17 @@ func resourceRouteTableAssociationImport(ctx context.Context, d *schema.Resource
 	}
 
 	d.SetId(associationID)
-	d.Set("route_table_id", routeTableID)
 
 	return []*schema.ResourceData{d}, nil
 }
 
 // routeTableAssociationDelete attempts to delete a route table association.
-func routeTableAssociationDelete(ctx context.Context, conn *ec2.EC2, associationID string, timeout time.Duration) error {
+func routeTableAssociationDelete(ctx context.Context, conn *ec2.Client, associationID string, timeout time.Duration) error {
 	log.Printf("[INFO] Deleting Route Table Association: %s", associationID)
-	_, err := conn.DisassociateRouteTableWithContext(ctx, &ec2.DisassociateRouteTableInput{
+	input := ec2.DisassociateRouteTableInput{
 		AssociationId: aws.String(associationID),
-	})
+	}
+	_, err := conn.DisassociateRouteTable(ctx, &input)
 
 	if tfawserr.ErrCodeEquals(err, errCodeInvalidAssociationIDNotFound) {
 		return nil
@@ -230,7 +254,7 @@ func routeTableAssociationDelete(ctx context.Context, conn *ec2.EC2, association
 		return fmt.Errorf("deleting Route Table Association (%s): %w", associationID, err)
 	}
 
-	if _, err := WaitRouteTableAssociationDeleted(ctx, conn, associationID, timeout); err != nil {
+	if _, err := waitRouteTableAssociationDeleted(ctx, conn, associationID, timeout); err != nil {
 		return fmt.Errorf("deleting Route Table Association (%s): waiting for completion: %w", associationID, err)
 	}
 

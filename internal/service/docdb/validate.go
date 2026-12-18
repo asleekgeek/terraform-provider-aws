@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package docdb
@@ -7,12 +7,10 @@ import (
 	"fmt"
 
 	"github.com/YakDriver/regexache"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/id"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
+	sdkid "github.com/hashicorp/terraform-plugin-sdk/v2/helper/id"
 )
 
-func validClusterIdentifier(v interface{}, k string) (ws []string, errors []error) {
+func validClusterIdentifier(v any, k string) (ws []string, errors []error) {
 	value := v.(string)
 	if !regexache.MustCompile(`^[0-9a-z-]+$`).MatchString(value) {
 		errors = append(errors, fmt.Errorf(
@@ -33,7 +31,7 @@ func validClusterIdentifier(v interface{}, k string) (ws []string, errors []erro
 	return
 }
 
-func validClusterSnapshotIdentifier(v interface{}, k string) (ws []string, errors []error) {
+func validClusterSnapshotIdentifier(v any, k string) (ws []string, errors []error) {
 	value := v.(string)
 	if !regexache.MustCompile(`^[0-9a-z-]+$`).MatchString(value) {
 		errors = append(errors, fmt.Errorf(
@@ -54,13 +52,7 @@ func validClusterSnapshotIdentifier(v interface{}, k string) (ws []string, error
 	return
 }
 
-func validEngine() schema.SchemaValidateFunc {
-	return validation.StringInSlice([]string{
-		"docdb",
-	}, false)
-}
-
-func validIdentifier(v interface{}, k string) (ws []string, errors []error) {
+func validIdentifier(v any, k string) (ws []string, errors []error) {
 	value := v.(string)
 	if !regexache.MustCompile(`^[0-9a-z-]+$`).MatchString(value) {
 		errors = append(errors, fmt.Errorf(
@@ -85,7 +77,7 @@ func validIdentifier(v interface{}, k string) (ws []string, errors []error) {
 	return
 }
 
-func validIdentifierPrefix(v interface{}, k string) (ws []string, errors []error) {
+func validIdentifierPrefix(v any, k string) (ws []string, errors []error) {
 	value := v.(string)
 	if !regexache.MustCompile(`^[0-9a-z-]+$`).MatchString(value) {
 		errors = append(errors, fmt.Errorf(
@@ -102,7 +94,7 @@ func validIdentifierPrefix(v interface{}, k string) (ws []string, errors []error
 	return
 }
 
-func validParamGroupName(v interface{}, k string) (ws []string, errors []error) {
+func validParamGroupName(v any, k string) (ws []string, errors []error) {
 	value := v.(string)
 	if !regexache.MustCompile(`^[0-9a-z-]+$`).MatchString(value) {
 		errors = append(errors, fmt.Errorf(
@@ -127,7 +119,7 @@ func validParamGroupName(v interface{}, k string) (ws []string, errors []error) 
 	return
 }
 
-func validGlobalCusterIdentifier(v interface{}, k string) (ws []string, errors []error) {
+func validGlobalCusterIdentifier(v any, k string) (ws []string, errors []error) {
 	value := v.(string)
 	if !regexache.MustCompile(`^[0-9A-Za-z-]+$`).MatchString(value) {
 		errors = append(errors, fmt.Errorf(
@@ -148,7 +140,7 @@ func validGlobalCusterIdentifier(v interface{}, k string) (ws []string, errors [
 	return
 }
 
-func validParamGroupNamePrefix(v interface{}, k string) (ws []string, errors []error) {
+func validParamGroupNamePrefix(v any, k string) (ws []string, errors []error) {
 	value := v.(string)
 	if !regexache.MustCompile(`^[0-9a-z-]+$`).MatchString(value) {
 		errors = append(errors, fmt.Errorf(
@@ -162,16 +154,16 @@ func validParamGroupNamePrefix(v interface{}, k string) (ws []string, errors []e
 		errors = append(errors, fmt.Errorf(
 			"parameter group %q cannot contain two consecutive hyphens", k))
 	}
-	if len(value) > 255 {
+	if len(value) > 229 {
 		errors = append(errors, fmt.Errorf(
-			"parameter group %q cannot be greater than 226 characters", k))
+			"parameter group %q cannot be greater than 229 characters", k))
 	}
 	return
 }
 
-func validSubnetGroupName(v interface{}, k string) (ws []string, errors []error) {
+func validSubnetGroupName(v any, k string) (ws []string, errors []error) {
 	value := v.(string)
-	if !regexache.MustCompile(`^[ .0-9a-z-_]+$`).MatchString(value) {
+	if !regexache.MustCompile(`^[0-9a-z_ .-]+$`).MatchString(value) {
 		errors = append(errors, fmt.Errorf(
 			"only lowercase alphanumeric characters, hyphens, underscores, periods, and spaces allowed in %q", k))
 	}
@@ -186,13 +178,13 @@ func validSubnetGroupName(v interface{}, k string) (ws []string, errors []error)
 	return
 }
 
-func validSubnetGroupNamePrefix(v interface{}, k string) (ws []string, errors []error) {
+func validSubnetGroupNamePrefix(v any, k string) (ws []string, errors []error) {
 	value := v.(string)
-	if !regexache.MustCompile(`^[ .0-9a-z-_]+$`).MatchString(value) {
+	if !regexache.MustCompile(`^[0-9a-z_ .-]+$`).MatchString(value) {
 		errors = append(errors, fmt.Errorf(
 			"only lowercase alphanumeric characters, hyphens, underscores, periods, and spaces allowed in %q", k))
 	}
-	prefixMaxLength := 255 - id.UniqueIDSuffixLength
+	prefixMaxLength := 255 - sdkid.UniqueIDSuffixLength
 	if len(value) > prefixMaxLength {
 		errors = append(errors, fmt.Errorf(
 			"%q cannot be longer than %d characters", k, prefixMaxLength))

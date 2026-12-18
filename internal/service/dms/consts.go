@@ -1,9 +1,20 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package dms
 
+import (
+	"time"
+)
+
 const (
+	propagationTimeout = 2 * time.Minute
+)
+
+const (
+	connectionStatusSuccessful = "successful"
+	connectionStatusTesting    = "testing"
+
 	endpointStatusDeleting = "deleting"
 
 	replicationInstanceStatusAvailable = "available"
@@ -16,6 +27,7 @@ const (
 	replicationTaskStatusDeleting  = "deleting"
 	replicationTaskStatusFailed    = "failed"
 	replicationTaskStatusModifying = "modifying"
+	replicationTaskStatusMoving    = "moving"
 	replicationTaskStatusReady     = "ready"
 	replicationTaskStatusStopped   = "stopped"
 	replicationTaskStatusStopping  = "stopping"
@@ -48,6 +60,7 @@ const (
 	engineNamePostgres                   = "postgres"
 	engineNameRedis                      = "redis"
 	engineNameRedshift                   = "redshift"
+	engineNameRedshiftServerless         = "redshift-serverless"
 	engineNameS3                         = "s3"
 	engineNameSQLServer                  = "sqlserver"
 	engineNameSybase                     = "sybase"
@@ -79,7 +92,25 @@ func engineName_Values() []string {
 		engineNamePostgres,
 		engineNameRedis,
 		engineNameRedshift,
-		engineNameS3,
+		engineNameRedshiftServerless,
+		engineNameSQLServer,
+		engineNameSybase,
+	}
+}
+
+func dataProviderEngine_Values() []string {
+	return []string{
+		engineNameAurora,
+		engineNameAuroraPostgresql,
+		engineNameDB2,
+		engineNameDB2zOS,
+		engineNameDocDB,
+		engineNameMariadb,
+		engineNameMongodb,
+		engineNameMySQL,
+		engineNameOracle,
+		engineNamePostgres,
+		engineNameRedshift,
 		engineNameSQLServer,
 		engineNameSybase,
 	}
@@ -109,18 +140,6 @@ const (
 )
 
 const (
-	s3SettingsCompressionTypeGzip = "GZIP"
-	s3SettingsCompressionTypeNone = "NONE"
-)
-
-func s3SettingsCompressionType_Values() []string {
-	return []string{
-		s3SettingsCompressionTypeGzip,
-		s3SettingsCompressionTypeNone,
-	}
-}
-
-const (
 	encryptionModeSseKMS = "SSE_KMS"
 	encryptionModeSseS3  = "SSE_S3"
 )
@@ -133,8 +152,30 @@ func encryptionMode_Values() []string {
 }
 
 const (
+	replicationStatusCreated              = "created"
+	replicationStatusReady                = "ready"
+	replicationStatusRunning              = "running"
+	replicationStatusStopping             = "stopping"
+	replicationStatusStopped              = "stopped"
+	replicationStatusFailed               = "failed"
+	replicationStatusInitialising         = "initializing"
+	replicationStatusMetadataResources    = "preparing_metadata_resources"
+	replicationStatusTestingConnection    = "testing_connection"
+	replicationStatusFetchingMetadata     = "fetching_metadata"
+	replicationStatusCalculatingCapacity  = "calculating_capacity"
+	replicationStatusProvisioningCapacity = "provisioning_capacity"
+	replicationStatusReplicationStarting  = "replication_starting"
+)
+
+const (
+	replicationTypeValueStartReplication = "creating"
+	replicationTypeValueResumeProcessing = "resume-processing"
+)
+
+const (
 	networkTypeDual = "DUAL"
 	networkTypeIPv4 = "IPV4"
+	networkTypeIPv6 = "IPV6"
 )
 
 func networkType_Values() []string {
@@ -143,3 +184,18 @@ func networkType_Values() []string {
 		networkTypeIPv4,
 	}
 }
+
+func instanceProfileNetworkType_Values() []string {
+	return []string{
+		networkTypeIPv4,
+		networkTypeIPv6,
+		networkTypeDual,
+	}
+}
+
+const (
+	eventSubscriptionStatusActive    = "active"
+	eventSubscriptionStatusCreating  = "creating"
+	eventSubscriptionStatusDeleting  = "deleting"
+	eventSubscriptionStatusModifying = "modifying"
+)

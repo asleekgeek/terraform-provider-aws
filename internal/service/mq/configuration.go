@@ -1,5 +1,7 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package mq
 
@@ -7,39 +9,42 @@ import (
 	"context"
 	"encoding/base64"
 	"log"
-	"strconv"
+	"time"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/mq"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/mq"
+	"github.com/aws/aws-sdk-go-v2/service/mq/types"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/customdiff"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/enum"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
+	"github.com/hashicorp/terraform-provider-aws/internal/flex"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tftags "github.com/hashicorp/terraform-provider-aws/internal/tags"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
-	"github.com/hashicorp/terraform-provider-aws/internal/verify"
+	inttypes "github.com/hashicorp/terraform-provider-aws/internal/types"
 	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 // @SDKResource("aws_mq_configuration", name="Configuration")
 // @Tags(identifierAttribute="arn")
-func ResourceConfiguration() *schema.Resource {
+func resourceConfiguration() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceConfigurationCreate,
 		ReadWithoutTimeout:   resourceConfigurationRead,
 		UpdateWithoutTimeout: resourceConfigurationUpdate,
-		DeleteWithoutTimeout: schema.NoopContext, // Delete is not available in the API
+		DeleteWithoutTimeout: resourceConfigurationDelete,
 
 		Importer: &schema.ResourceImporter{
 			StateContext: schema.ImportStatePassthroughContext,
 		},
 
 		CustomizeDiff: customdiff.Sequence(
-			func(_ context.Context, diff *schema.ResourceDiff, v interface{}) error {
-				if diff.HasChange("description") {
+			func(_ context.Context, diff *schema.ResourceDiff, v any) error {
+				if diff.HasChange(names.AttrDescription) {
 					return diff.SetNewComputed("latest_revision")
 				}
 				if diff.HasChange("data") {
@@ -52,179 +57,222 @@ func ResourceConfiguration() *schema.Resource {
 				}
 				return nil
 			},
-			verify.SetTagsDiff,
 		),
 
-		Schema: map[string]*schema.Schema{
-			"arn": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"authentication_strategy": {
-				Type:         schema.TypeString,
-				Optional:     true,
-				Computed:     true,
-				ValidateFunc: validation.StringInSlice(mq.AuthenticationStrategy_Values(), true),
-			},
-			"data": {
-				Type:                  schema.TypeString,
-				Required:              true,
-				DiffSuppressFunc:      suppressXMLEquivalentConfig,
-				DiffSuppressOnRefresh: true,
-			},
-			"description": {
-				Type:     schema.TypeString,
-				Optional: true,
-			},
-			"engine_type": {
-				Type:         schema.TypeString,
-				Required:     true,
-				ForceNew:     true,
-				ValidateFunc: validation.StringInSlice(mq.EngineType_Values(), true),
-			},
-			"engine_version": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-			"latest_revision": {
-				Type:     schema.TypeInt,
-				Computed: true,
-			},
-			"name": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-			names.AttrTags:    tftags.TagsSchema(),
-			names.AttrTagsAll: tftags.TagsSchemaComputed(),
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrARN: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"authentication_strategy": {
+					Type:             schema.TypeString,
+					Optional:         true,
+					Computed:         true,
+					ValidateDiagFunc: enum.ValidateIgnoreCase[types.AuthenticationStrategy](),
+				},
+				"data": {
+					Type:                  schema.TypeString,
+					Required:              true,
+					DiffSuppressFunc:      suppressXMLEquivalentConfig,
+					DiffSuppressOnRefresh: true,
+				},
+				names.AttrDescription: {
+					Type:     schema.TypeString,
+					Optional: true,
+				},
+				"engine_type": {
+					Type:             schema.TypeString,
+					Required:         true,
+					ForceNew:         true,
+					ValidateDiagFunc: enum.ValidateIgnoreCase[types.EngineType](),
+				},
+				names.AttrEngineVersion: {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+				"latest_revision": {
+					Type:     schema.TypeInt,
+					Computed: true,
+				},
+				names.AttrName: {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+				names.AttrSkipDestroy: {
+					Type:     schema.TypeBool,
+					Optional: true,
+				},
+				names.AttrTags:    tftags.TagsSchema(),
+				names.AttrTagsAll: tftags.TagsSchemaOptionalComputedWarnShouldBeComputedOnly(),
+			}
 		},
 	}
 }
 
-func resourceConfigurationCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).MQConn(ctx)
+func resourceConfigurationCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).MQClient(ctx)
 
-	name := d.Get("name").(string)
-	input := &mq.CreateConfigurationRequest{
-		EngineType:    aws.String(d.Get("engine_type").(string)),
-		EngineVersion: aws.String(d.Get("engine_version").(string)),
+	name := d.Get(names.AttrName).(string)
+	input := mq.CreateConfigurationInput{
+		EngineType:    types.EngineType(d.Get("engine_type").(string)),
+		EngineVersion: aws.String(d.Get(names.AttrEngineVersion).(string)),
 		Name:          aws.String(name),
 		Tags:          getTagsIn(ctx),
 	}
 
 	if v, ok := d.GetOk("authentication_strategy"); ok {
-		input.AuthenticationStrategy = aws.String(v.(string))
+		input.AuthenticationStrategy = types.AuthenticationStrategy(v.(string))
 	}
 
-	output, err := conn.CreateConfigurationWithContext(ctx, input)
+	output, err := conn.CreateConfiguration(ctx, &input)
 
 	if err != nil {
-		return diag.Errorf("creating MQ Configuration (%s): %s", name, err)
+		return sdkdiag.AppendErrorf(diags, "creating MQ Configuration (%s): %s", name, err)
 	}
 
-	d.SetId(aws.StringValue(output.Id))
+	d.SetId(aws.ToString(output.Id))
 
 	if v, ok := d.GetOk("data"); ok {
-		input := &mq.UpdateConfigurationRequest{
+		input := mq.UpdateConfigurationInput{
 			ConfigurationId: aws.String(d.Id()),
-			Data:            aws.String(base64.StdEncoding.EncodeToString([]byte(v.(string)))),
+			Data:            flex.StringValueToBase64String(v.(string)),
 		}
 
-		if v, ok := d.GetOk("description"); ok {
+		if v, ok := d.GetOk(names.AttrDescription); ok {
 			input.Description = aws.String(v.(string))
 		}
 
-		_, err := conn.UpdateConfigurationWithContext(ctx, input)
+		_, err := conn.UpdateConfiguration(ctx, &input)
 
 		if err != nil {
-			return diag.Errorf("updating MQ Configuration (%s): %s", d.Id(), err)
+			return sdkdiag.AppendErrorf(diags, "updating MQ Configuration (%s): %s", d.Id(), err)
 		}
 	}
 
-	return resourceConfigurationRead(ctx, d, meta)
+	return append(diags, resourceConfigurationRead(ctx, d, meta)...)
 }
 
-func resourceConfigurationRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).MQConn(ctx)
+func resourceConfigurationRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).MQClient(ctx)
 
-	configuration, err := FindConfigurationByID(ctx, conn, d.Id())
+	configuration, err := findConfigurationByID(ctx, conn, d.Id())
 
-	if !d.IsNewResource() && tfresource.NotFound(err) {
+	if !d.IsNewResource() && retry.NotFound(err) {
 		log.Printf("[WARN] MQ Configuration (%s) not found, removing from state", d.Id())
 		d.SetId("")
-		return nil
+		return diags
 	}
 
 	if err != nil {
-		return diag.Errorf("reading MQ Configuration (%s): %s", d.Id(), err)
+		return sdkdiag.AppendErrorf(diags, "reading MQ Configuration (%s): %s", d.Id(), err)
 	}
 
-	d.Set("arn", configuration.Arn)
+	d.Set(names.AttrARN, configuration.Arn)
 	d.Set("authentication_strategy", configuration.AuthenticationStrategy)
-	d.Set("description", configuration.LatestRevision.Description)
+	d.Set(names.AttrDescription, configuration.LatestRevision.Description)
 	d.Set("engine_type", configuration.EngineType)
-	d.Set("engine_version", configuration.EngineVersion)
+	d.Set(names.AttrEngineVersion, configuration.EngineVersion)
 	d.Set("latest_revision", configuration.LatestRevision.Revision)
-	d.Set("name", configuration.Name)
+	d.Set(names.AttrName, configuration.Name)
 
-	revision := strconv.FormatInt(aws.Int64Value(configuration.LatestRevision.Revision), 10)
-	configurationRevision, err := conn.DescribeConfigurationRevisionWithContext(ctx, &mq.DescribeConfigurationRevisionInput{
+	revision := flex.Int32ToStringValue(configuration.LatestRevision.Revision)
+	input := mq.DescribeConfigurationRevisionInput{
 		ConfigurationId:       aws.String(d.Id()),
 		ConfigurationRevision: aws.String(revision),
-	})
+	}
+	output, err := conn.DescribeConfigurationRevision(ctx, &input)
 
 	if err != nil {
-		return diag.Errorf("reading MQ Configuration (%s) revision (%s): %s", d.Id(), revision, err)
+		return sdkdiag.AppendErrorf(diags, "reading MQ Configuration (%s) revision (%s): %s", d.Id(), revision, err)
 	}
 
-	data, err := base64.StdEncoding.DecodeString(aws.StringValue(configurationRevision.Data))
+	data, err := inttypes.Base64Decode(aws.ToString(output.Data))
 
 	if err != nil {
-		return diag.Errorf("base64 decoding: %s", err)
+		return sdkdiag.AppendErrorf(diags, "base64 decoding: %s", err)
 	}
 
 	d.Set("data", string(data))
 
 	setTagsOut(ctx, configuration.Tags)
 
-	return nil
+	return diags
 }
 
-func resourceConfigurationUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).MQConn(ctx)
+func resourceConfigurationUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).MQClient(ctx)
 
-	if d.HasChanges("data", "description") {
-		input := &mq.UpdateConfigurationRequest{
+	if d.HasChanges("data", names.AttrDescription) {
+		input := mq.UpdateConfigurationInput{
 			ConfigurationId: aws.String(d.Id()),
 			Data:            aws.String(base64.StdEncoding.EncodeToString([]byte(d.Get("data").(string)))),
 		}
 
-		if v, ok := d.GetOk("description"); ok {
+		if v, ok := d.GetOk(names.AttrDescription); ok {
 			input.Description = aws.String(v.(string))
 		}
 
-		_, err := conn.UpdateConfigurationWithContext(ctx, input)
+		_, err := conn.UpdateConfiguration(ctx, &input)
 
 		if err != nil {
-			return diag.Errorf("updating MQ Configuration (%s): %s", d.Id(), err)
+			return sdkdiag.AppendErrorf(diags, "updating MQ Configuration (%s): %s", d.Id(), err)
 		}
 	}
 
-	return resourceConfigurationRead(ctx, d, meta)
+	return append(diags, resourceConfigurationRead(ctx, d, meta)...)
 }
 
-func FindConfigurationByID(ctx context.Context, conn *mq.MQ, id string) (*mq.DescribeConfigurationOutput, error) {
-	input := &mq.DescribeConfigurationInput{
+func resourceConfigurationDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).MQClient(ctx)
+
+	if v, ok := d.GetOk(names.AttrSkipDestroy); ok && v.(bool) {
+		log.Printf("[DEBUG] Retaining MQ Configuration: %s", d.Id())
+		return diags
+	}
+
+	log.Printf("[INFO] Deleting MQ Configuration: %s", d.Id())
+	input := mq.DeleteConfigurationInput{
+		ConfigurationId: aws.String(d.Id()),
+	}
+	const (
+		timeout = 1 * time.Minute
+	)
+	_, err := tfresource.RetryWhenIsA[any, *types.ConflictException](ctx, timeout, func(ctx context.Context) (any, error) {
+		return conn.DeleteConfiguration(ctx, &input)
+	})
+
+	if errs.IsA[*types.NotFoundException](err) {
+		return diags
+	}
+
+	if err != nil {
+		return sdkdiag.AppendErrorf(diags, "deleting MQ Configuration (%s): %s", d.Id(), err)
+	}
+
+	return diags
+}
+
+func findConfigurationByID(ctx context.Context, conn *mq.Client, id string) (*mq.DescribeConfigurationOutput, error) {
+	input := mq.DescribeConfigurationInput{
 		ConfigurationId: aws.String(id),
 	}
 
-	output, err := conn.DescribeConfigurationWithContext(ctx, input)
+	return findConfiguration(ctx, conn, &input)
+}
 
-	if tfawserr.ErrCodeEquals(err, mq.ErrCodeNotFoundException) {
+func findConfiguration(ctx context.Context, conn *mq.Client, input *mq.DescribeConfigurationInput) (*mq.DescribeConfigurationOutput, error) {
+	output, err := conn.DescribeConfiguration(ctx, input)
+
+	if errs.IsA[*types.NotFoundException](err) {
 		return nil, &retry.NotFoundError{
-			LastError:   err,
-			LastRequest: input,
+			LastError: err,
 		}
 	}
 
@@ -233,19 +281,19 @@ func FindConfigurationByID(ctx context.Context, conn *mq.MQ, id string) (*mq.Des
 	}
 
 	if output == nil {
-		return nil, tfresource.NewEmptyResultError(input)
+		return nil, tfresource.NewEmptyResultError()
 	}
 
 	return output, nil
 }
 
 func suppressXMLEquivalentConfig(k, old, new string, d *schema.ResourceData) bool {
-	os, err := CanonicalXML(old)
+	os, err := canonicalXML(old)
 	if err != nil {
 		log.Printf("[ERR] Error getting cannonicalXML from state (%s): %s", k, err)
 		return false
 	}
-	ns, err := CanonicalXML(new)
+	ns, err := canonicalXML(new)
 	if err != nil {
 		log.Printf("[ERR] Error getting cannonicalXML from config (%s): %s", k, err)
 		return false

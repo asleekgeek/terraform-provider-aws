@@ -1,76 +1,76 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package kms
 
 import (
 	"context"
-	"encoding/base64"
-	"log"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/kms"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
 	"github.com/hashicorp/terraform-provider-aws/internal/flex"
+	inttypes "github.com/hashicorp/terraform-provider-aws/internal/types"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-// @SDKDataSource("aws_kms_ciphertext")
-func DataSourceCiphertext() *schema.Resource {
+// @SDKDataSource("aws_kms_ciphertext", name="Ciphertext")
+func dataSourceCiphertext() *schema.Resource {
 	return &schema.Resource{
 		ReadWithoutTimeout: dataSourceCiphertextRead,
 
-		Schema: map[string]*schema.Schema{
-			"plaintext": {
-				Type:      schema.TypeString,
-				Required:  true,
-				Sensitive: true,
-			},
-
-			"key_id": {
-				Type:     schema.TypeString,
-				Required: true,
-			},
-
-			"context": {
-				Type:     schema.TypeMap,
-				Optional: true,
-				Elem:     &schema.Schema{Type: schema.TypeString},
-			},
-
-			"ciphertext_blob": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				"ciphertext_blob": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"context": {
+					Type:     schema.TypeMap,
+					Optional: true,
+					Elem:     &schema.Schema{Type: schema.TypeString},
+				},
+				names.AttrKeyID: {
+					Type:     schema.TypeString,
+					Required: true,
+				},
+				"plaintext": {
+					Type:      schema.TypeString,
+					Required:  true,
+					Sensitive: true,
+				},
+			}
 		},
 	}
 }
 
-func dataSourceCiphertextRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func dataSourceCiphertextRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).KMSConn(ctx)
+	conn := meta.(*conns.AWSClient).KMSClient(ctx)
 
-	keyID := d.Get("key_id").(string)
-	req := &kms.EncryptInput{
+	keyID := d.Get(names.AttrKeyID).(string)
+	input := &kms.EncryptInput{
 		KeyId:     aws.String(keyID),
 		Plaintext: []byte(d.Get("plaintext").(string)),
 	}
 
-	if ec := d.Get("context"); ec != nil {
-		req.EncryptionContext = flex.ExpandStringMap(ec.(map[string]interface{}))
+	if v, ok := d.GetOk("context"); ok && len(v.(map[string]any)) > 0 {
+		input.EncryptionContext = flex.ExpandStringValueMap(v.(map[string]any))
 	}
 
-	log.Printf("[DEBUG] KMS encrypting with KMS Key: %s", keyID)
-	resp, err := conn.EncryptWithContext(ctx, req)
+	output, err := conn.Encrypt(ctx, input)
+
 	if err != nil {
 		return sdkdiag.AppendErrorf(diags, "encrypting with KMS Key (%s): %s", keyID, err)
 	}
 
-	d.SetId(aws.StringValue(resp.KeyId))
-
-	d.Set("ciphertext_blob", base64.StdEncoding.EncodeToString(resp.CiphertextBlob))
+	d.SetId(aws.ToString(output.KeyId))
+	d.Set("ciphertext_blob", inttypes.Base64Encode(output.CiphertextBlob))
 
 	return diags
 }

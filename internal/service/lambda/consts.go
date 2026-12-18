@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package lambda
@@ -18,23 +18,29 @@ const (
 )
 
 const (
-	propagationTimeout = 5 * time.Minute
+	iamPropagationTimeout      = 2 * time.Minute
+	functionPropagationTimeout = 10 * time.Minute
+	eventSourceMappingTimeout  = 10 * time.Minute
 )
+
+type invocationAction string
 
 const (
-	invocationActionCreate = "create"
-	invocationActionDelete = "delete"
-	invocationActionUpdate = "update"
+	invocationActionCreate invocationAction = "create"
+	invocationActionDelete invocationAction = "delete"
+	invocationActionUpdate invocationAction = "update"
 )
+
+type lifecycleScope string
 
 const (
-	lifecycleScopeCreateOnly = "CREATE_ONLY"
-	lifecycleScopeCrud       = "CRUD"
+	lifecycleScopeCreateOnly lifecycleScope = "CREATE_ONLY"
+	lifecycleScopeCRUD       lifecycleScope = "CRUD"
 )
 
-func lifecycleScope_Values() []string {
-	return []string{
+func (lifecycleScope) Values() []lifecycleScope {
+	return []lifecycleScope{
 		lifecycleScopeCreateOnly,
-		lifecycleScopeCrud,
+		lifecycleScopeCRUD,
 	}
 }

@@ -1,147 +1,218 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package securityhub
 
 import (
 	"context"
-	"fmt"
 	"log"
-	"strings"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/securityhub"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/securityhub"
+	"github.com/hashicorp/aws-sdk-go-base/v2/tfawserr"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
+	"github.com/hashicorp/terraform-provider-aws/internal/flex"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
+	tfslices "github.com/hashicorp/terraform-provider-aws/internal/slices"
+	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	inttypes "github.com/hashicorp/terraform-provider-aws/internal/types"
 	"github.com/hashicorp/terraform-provider-aws/internal/verify"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-// @SDKResource("aws_securityhub_product_subscription")
-func ResourceProductSubscription() *schema.Resource {
+// @SDKResource("aws_securityhub_product_subscription", name="Product Subscription")
+// @IdentityAttribute("product_arn")
+// @IdentityAttribute("arn")
+// @ImportIDHandler("productSubscriptionImportID")
+// @Testing(serialize=true)
+// @Testing(preIdentityVersion="v6.42.0")
+// @Testing(generator=false)
+// Custom setup steps.
+// @Testing(identityTest=false)
+func resourceProductSubscription() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceProductSubscriptionCreate,
 		ReadWithoutTimeout:   resourceProductSubscriptionRead,
 		DeleteWithoutTimeout: resourceProductSubscriptionDelete,
-		Importer: &schema.ResourceImporter{
-			StateContext: schema.ImportStatePassthroughContext,
-		},
 
-		Schema: map[string]*schema.Schema{
-			"product_arn": {
-				Type:         schema.TypeString,
-				Required:     true,
-				ForceNew:     true,
-				ValidateFunc: verify.ValidARN,
-			},
-			"arn": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrARN: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"product_arn": {
+					Type:         schema.TypeString,
+					Required:     true,
+					ForceNew:     true,
+					ValidateFunc: verify.ValidARN,
+				},
+			}
 		},
 	}
 }
 
-func resourceProductSubscriptionCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceProductSubscriptionCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).SecurityHubConn(ctx)
-	productArn := d.Get("product_arn").(string)
+	conn := meta.(*conns.AWSClient).SecurityHubClient(ctx)
 
-	log.Printf("[DEBUG] Enabling Security Hub Product Subscription for product %s", productArn)
-
-	resp, err := conn.EnableImportFindingsForProductWithContext(ctx, &securityhub.EnableImportFindingsForProductInput{
-		ProductArn: aws.String(productArn),
-	})
-
-	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "enabling Security Hub Product Subscription for product %s: %s", productArn, err)
+	productARN := d.Get("product_arn").(string)
+	input := securityhub.EnableImportFindingsForProductInput{
+		ProductArn: aws.String(productARN),
 	}
 
-	d.SetId(fmt.Sprintf("%s,%s", productArn, *resp.ProductSubscriptionArn))
+	output, err := conn.EnableImportFindingsForProduct(ctx, &input)
+
+	if err != nil {
+		return sdkdiag.AppendErrorf(diags, "enabling Security Hub Product Subscription (%s): %s", productARN, err)
+	}
+
+	d.SetId(productSubscriptionCreateResourceID(productARN, aws.ToString(output.ProductSubscriptionArn)))
 
 	return append(diags, resourceProductSubscriptionRead(ctx, d, meta)...)
 }
 
-func resourceProductSubscriptionRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceProductSubscriptionRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).SecurityHubConn(ctx)
+	conn := meta.(*conns.AWSClient).SecurityHubClient(ctx)
 
-	productArn, productSubscriptionArn, err := ProductSubscriptionParseID(d.Id())
-
+	productARN, productSubscriptionARN, err := productSubscriptionParseResourceID(d.Id())
 	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "reading Security Hub Product Subscription (%s): %s", d.Id(), err)
+		return sdkdiag.AppendFromErr(diags, err)
 	}
 
-	log.Printf("[DEBUG] Reading Security Hub Product Subscriptions to find %s", d.Id())
+	_, err = findProductSubscriptionByARN(ctx, conn, productSubscriptionARN)
 
-	exists, err := ProductSubscriptionCheckExists(ctx, conn, productSubscriptionArn)
-
-	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "reading Security Hub Product Subscription (%s): %s", d.Id(), err)
-	}
-
-	if !exists {
+	if !d.IsNewResource() && retry.NotFound(err) {
 		log.Printf("[WARN] Security Hub Product Subscription (%s) not found, removing from state", d.Id())
 		d.SetId("")
 		return diags
 	}
 
-	d.Set("product_arn", productArn)
-	d.Set("arn", productSubscriptionArn)
+	if err != nil {
+		return sdkdiag.AppendErrorf(diags, "reading Security Hub Product Subscription (%s): %s", d.Id(), err)
+	}
+
+	d.Set(names.AttrARN, productSubscriptionARN)
+	d.Set("product_arn", productARN)
 
 	return diags
 }
 
-func ProductSubscriptionCheckExists(ctx context.Context, conn *securityhub.SecurityHub, productSubscriptionArn string) (bool, error) {
-	input := &securityhub.ListEnabledProductsForImportInput{}
-	exists := false
+func resourceProductSubscriptionDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).SecurityHubClient(ctx)
 
-	err := conn.ListEnabledProductsForImportPagesWithContext(ctx, input, func(page *securityhub.ListEnabledProductsForImportOutput, lastPage bool) bool {
-		for _, readProductSubscriptionArn := range page.ProductSubscriptions {
-			if aws.StringValue(readProductSubscriptionArn) == productSubscriptionArn {
-				exists = true
-				return false
-			}
-		}
-		return !lastPage
-	})
-
+	_, productSubscriptionARN, err := productSubscriptionParseResourceID(d.Id())
 	if err != nil {
-		return false, err
+		return sdkdiag.AppendFromErr(diags, err)
 	}
 
-	return exists, nil
+	log.Printf("[DEBUG] Deleting Security Hub Product Subscription: %s", d.Id())
+	input := securityhub.DisableImportFindingsForProductInput{
+		ProductSubscriptionArn: aws.String(productSubscriptionARN),
+	}
+	_, err = conn.DisableImportFindingsForProduct(ctx, &input)
+
+	if tfawserr.ErrCodeEquals(err, errCodeResourceNotFoundException) {
+		return diags
+	}
+
+	if err != nil {
+		return sdkdiag.AppendErrorf(diags, "disabling Security Hub Product Subscription (%s): %s", d.Id(), err)
+	}
+
+	return diags
 }
 
-func ProductSubscriptionParseID(id string) (string, string, error) {
-	parts := strings.SplitN(id, ",", 2)
+func findProductSubscriptionByARN(ctx context.Context, conn *securityhub.Client, productSubscriptionARN string) (*string, error) {
+	input := &securityhub.ListEnabledProductsForImportInput{}
 
-	if len(parts) != 2 {
-		return "", "", fmt.Errorf("Expected Security Hub Product Subscription ID in format <product_arn>,<arn> - received: %s", id)
+	return findProductSubscription(ctx, conn, input, func(v string) bool {
+		return v == productSubscriptionARN
+	})
+}
+
+func findProductSubscription(ctx context.Context, conn *securityhub.Client, input *securityhub.ListEnabledProductsForImportInput, filter tfslices.Predicate[string]) (*string, error) {
+	output, err := findProductSubscriptions(ctx, conn, input, filter)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return tfresource.AssertSingleValueResult(output)
+}
+
+func findProductSubscriptions(ctx context.Context, conn *securityhub.Client, input *securityhub.ListEnabledProductsForImportInput, filter tfslices.Predicate[string]) ([]string, error) {
+	var output []string
+
+	pages := securityhub.NewListEnabledProductsForImportPaginator(conn, input)
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+
+		if tfawserr.ErrMessageContains(err, errCodeInvalidAccessException, "not subscribed to AWS Security Hub") {
+			return nil, &retry.NotFoundError{
+				LastError: err,
+			}
+		}
+
+		if err != nil {
+			return nil, err
+		}
+
+		for _, v := range page.ProductSubscriptions {
+			if filter(v) {
+				output = append(output, v)
+			}
+		}
+	}
+
+	return output, nil
+}
+
+const (
+	productSubscriptionResourceIDPartCount = 2
+)
+
+func productSubscriptionCreateResourceID(productARN, productSubscriptionARN string) string {
+	id, _ := flex.FlattenResourceId([]string{productARN, productSubscriptionARN}, productSubscriptionResourceIDPartCount, false)
+	return id
+}
+
+func productSubscriptionParseResourceID(id string) (string, string, error) {
+	parts, err := flex.ExpandResourceId(id, productSubscriptionResourceIDPartCount, false)
+	if err != nil {
+		return "", "", err
 	}
 
 	return parts[0], parts[1], nil
 }
 
-func resourceProductSubscriptionDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).SecurityHubConn(ctx)
-	log.Printf("[DEBUG] Disabling Security Hub Product Subscription %s", d.Id())
+var (
+	_ inttypes.SDKv2ImportID = productSubscriptionImportID{}
+)
 
-	_, productSubscriptionArn, err := ProductSubscriptionParseID(d.Id())
+type productSubscriptionImportID struct{}
 
+func (productSubscriptionImportID) Parse(id string) (string, map[string]any, error) {
+	productARN, productSubscriptionARN, err := productSubscriptionParseResourceID(id)
 	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "disabling Security Hub Product Subscription (%s): %s", d.Id(), err)
+		return "", nil, err
 	}
 
-	_, err = conn.DisableImportFindingsForProductWithContext(ctx, &securityhub.DisableImportFindingsForProductInput{
-		ProductSubscriptionArn: aws.String(productSubscriptionArn),
-	})
-
-	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "disabling Security Hub Product Subscription (%s): %s", d.Id(), err)
+	result := map[string]any{
+		names.AttrARN: productSubscriptionARN,
+		"product_arn": productARN,
 	}
 
-	return diags
+	return id, result, nil
+}
+
+func (productSubscriptionImportID) Create(d *schema.ResourceData) string {
+	return productSubscriptionCreateResourceID(d.Get("product_arn").(string), d.Get(names.AttrARN).(string))
 }

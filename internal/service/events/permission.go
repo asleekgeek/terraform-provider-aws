@@ -1,5 +1,7 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package events
 
@@ -8,354 +10,294 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/YakDriver/regexache"
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/aws/arn"
-	"github.com/aws/aws-sdk-go/aws/awsutil"
-	"github.com/aws/aws-sdk-go/service/eventbridge"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
+	"github.com/aws/aws-sdk-go-v2/service/eventbridge"
+	"github.com/aws/aws-sdk-go-v2/service/eventbridge/types"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-// @SDKResource("aws_cloudwatch_event_permission")
-func ResourcePermission() *schema.Resource {
+// @SDKResource("aws_cloudwatch_event_permission", name="Permission")
+// @IdentityAttribute("statement_id")
+// @Testing(preIdentityVersion="v6.53.0")
+func resourcePermission() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourcePermissionCreate,
 		ReadWithoutTimeout:   resourcePermissionRead,
 		UpdateWithoutTimeout: resourcePermissionUpdate,
 		DeleteWithoutTimeout: resourcePermissionDelete,
-		Importer: &schema.ResourceImporter{
-			StateContext: schema.ImportStatePassthroughContext,
-		},
 
-		Schema: map[string]*schema.Schema{
-			"action": {
-				Type:         schema.TypeString,
-				Optional:     true,
-				Default:      "events:PutEvents",
-				ValidateFunc: validatePermissionAction,
-			},
-			"condition": {
-				Type:     schema.TypeList,
-				Optional: true,
-				MaxItems: 1,
-				Elem: &schema.Resource{
-					Schema: map[string]*schema.Schema{
-						"key": {
-							Type:         schema.TypeString,
-							Required:     true,
-							ValidateFunc: validation.StringInSlice([]string{"aws:PrincipalOrgID"}, false),
-						},
-						"type": {
-							Type:         schema.TypeString,
-							Required:     true,
-							ValidateFunc: validation.StringInSlice([]string{"StringEquals"}, false),
-						},
-						"value": {
-							Type:         schema.TypeString,
-							Required:     true,
-							ValidateFunc: validation.NoZeroValues,
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrAction: {
+					Type:         schema.TypeString,
+					Optional:     true,
+					Default:      "events:PutEvents",
+					ValidateFunc: validatePermissionAction,
+				},
+				names.AttrCondition: {
+					Type:     schema.TypeList,
+					Optional: true,
+					MaxItems: 1,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							names.AttrKey: {
+								Type:         schema.TypeString,
+								Required:     true,
+								ValidateFunc: validation.StringInSlice([]string{"aws:PrincipalOrgID"}, false),
+							},
+							names.AttrType: {
+								Type:         schema.TypeString,
+								Required:     true,
+								ValidateFunc: validation.StringInSlice([]string{"StringEquals"}, false),
+							},
+							names.AttrValue: {
+								Type:         schema.TypeString,
+								Required:     true,
+								ValidateFunc: validation.NoZeroValues,
+							},
 						},
 					},
 				},
-			},
-			"event_bus_name": {
-				Type:         schema.TypeString,
-				Optional:     true,
-				ForceNew:     true,
-				ValidateFunc: validBusName,
-				Default:      DefaultEventBusName,
-			},
-			"principal": {
-				Type:         schema.TypeString,
-				Required:     true,
-				ValidateFunc: validatePermissionPrincipal,
-			},
-			"statement_id": {
-				Type:         schema.TypeString,
-				Required:     true,
-				ForceNew:     true,
-				ValidateFunc: validatePermissionStatementID,
-			},
+				"event_bus_name": {
+					Type:         schema.TypeString,
+					Optional:     true,
+					ForceNew:     true,
+					ValidateFunc: validBusName,
+					Default:      defaultEventBusName,
+				},
+				names.AttrPrincipal: {
+					Type:         schema.TypeString,
+					Required:     true,
+					ValidateFunc: validatePermissionPrincipal,
+				},
+				"statement_id": {
+					Type:         schema.TypeString,
+					Required:     true,
+					ForceNew:     true,
+					ValidateFunc: validatePermissionStatementID,
+				},
+			}
 		},
 	}
 }
 
-func resourcePermissionCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourcePermissionCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).EventsConn(ctx)
+	conn := meta.(*conns.AWSClient).EventsClient(ctx)
 
 	eventBusName := d.Get("event_bus_name").(string)
 	statementID := d.Get("statement_id").(string)
-
+	id := permissionCreateResourceID(eventBusName, statementID)
 	input := eventbridge.PutPermissionInput{
-		Action:       aws.String(d.Get("action").(string)),
-		Condition:    expandCondition(d.Get("condition").([]interface{})),
+		Action:       aws.String(d.Get(names.AttrAction).(string)),
+		Condition:    expandCondition(d.Get(names.AttrCondition).([]any)),
 		EventBusName: aws.String(eventBusName),
-		Principal:    aws.String(d.Get("principal").(string)),
+		Principal:    aws.String(d.Get(names.AttrPrincipal).(string)),
 		StatementId:  aws.String(statementID),
 	}
 
-	log.Printf("[DEBUG] Creating EventBridge permission: %s", input)
-	_, err := conn.PutPermissionWithContext(ctx, &input)
+	_, err := conn.PutPermission(ctx, &input)
+
 	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "Creating EventBridge permission failed: %s", err)
+		return sdkdiag.AppendErrorf(diags, "creating EventBridge Permission (%s): %s", id, err)
 	}
 
-	id := PermissionCreateResourceID(eventBusName, statementID)
 	d.SetId(id)
 
 	return append(diags, resourcePermissionRead(ctx, d, meta)...)
 }
 
 // See also: https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_DescribeEventBus.html
-func resourcePermissionRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourcePermissionRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).EventsConn(ctx)
+	conn := meta.(*conns.AWSClient).EventsClient(ctx)
 
-	eventBusName, statementID, err := PermissionParseResourceID(d.Id())
+	eventBusName, statementID, err := permissionParseResourceID(d.Id())
 	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "reading EventBridge permission (%s): %s", d.Id(), err)
-	}
-	input := eventbridge.DescribeEventBusInput{
-		Name: aws.String(eventBusName),
-	}
-	var output *eventbridge.DescribeEventBusOutput
-	var policyStatement *PermissionPolicyStatement
-
-	// Especially with concurrent PutPermission calls there can be a slight delay
-	err = retry.RetryContext(ctx, propagationTimeout, func() *retry.RetryError {
-		log.Printf("[DEBUG] Reading EventBridge bus: %s", input)
-		output, err = conn.DescribeEventBusWithContext(ctx, &input)
-		if err != nil {
-			return retry.NonRetryableError(fmt.Errorf("reading EventBridge permission (%s) failed: %w", d.Id(), err))
-		}
-
-		policyStatement, err = getPolicyStatement(output, statementID)
-		if err != nil {
-			return retry.RetryableError(err)
-		}
-		return nil
-	})
-
-	if tfresource.TimedOut(err) {
-		output, err = conn.DescribeEventBusWithContext(ctx, &input)
-		if output != nil {
-			policyStatement, err = getPolicyStatement(output, statementID)
-		}
+		return sdkdiag.AppendFromErr(diags, err)
 	}
 
-	if !d.IsNewResource() && tfresource.NotFound(err) {
-		log.Printf("[WARN] EventBridge permission (%s) not found, removing from state", d.Id())
+	policyStatement, err := tfresource.RetryWhenNewResourceNotFound(ctx, propagationTimeout, func(ctx context.Context) (*permissionPolicyStatement, error) {
+		return findPermissionByTwoPartKey(ctx, conn, eventBusName, statementID)
+	}, d.IsNewResource())
+
+	if !d.IsNewResource() && retry.NotFound(err) {
+		log.Printf("[WARN] EventBridge Permission (%s) not found, removing from state", d.Id())
 		d.SetId("")
 		return diags
 	}
+
 	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "reading EventBridge permission (%s): %s", d.Id(), err)
+		return sdkdiag.AppendErrorf(diags, "reading EventBridge Permission (%s): %s", d.Id(), err)
 	}
 
-	d.Set("action", policyStatement.Action)
-	busName := aws.StringValue(output.Name)
-	if busName == "" {
-		busName = DefaultEventBusName
-	}
-	d.Set("event_bus_name", busName)
-
-	if err := d.Set("condition", flattenPermissionPolicyStatementCondition(policyStatement.Condition)); err != nil {
+	d.Set(names.AttrAction, policyStatement.Action)
+	if err := d.Set(names.AttrCondition, flattenPermissionPolicyStatementCondition(policyStatement.Condition)); err != nil {
 		return sdkdiag.AppendErrorf(diags, "setting condition: %s", err)
 	}
-
+	d.Set("event_bus_name", eventBusName)
 	switch principal := policyStatement.Principal.(type) {
 	case string:
-		d.Set("principal", principal)
-	case map[string]interface{}:
+		d.Set(names.AttrPrincipal, principal)
+	case map[string]any:
 		if v, ok := principal["AWS"].(string); ok {
 			if arn.IsARN(v) {
 				principalARN, err := arn.Parse(v)
-
 				if err != nil {
-					return sdkdiag.AppendErrorf(diags, "parsing EventBridge Permission (%s) principal as ARN (%s): %s", d.Id(), v, err)
+					return sdkdiag.AppendFromErr(diags, err)
 				}
 
-				d.Set("principal", principalARN.AccountID)
+				d.Set(names.AttrPrincipal, principalARN.AccountID)
 			} else {
-				d.Set("principal", v)
+				d.Set(names.AttrPrincipal, v)
 			}
 		}
 	}
-
 	d.Set("statement_id", policyStatement.Sid)
 
 	return diags
 }
 
-func getPolicyStatement(output *eventbridge.DescribeEventBusOutput, statementID string) (*PermissionPolicyStatement, error) {
-	var policyDoc PermissionPolicyDoc
-
-	if output == nil || output.Policy == nil {
-		return nil, &retry.NotFoundError{
-			Message:      fmt.Sprintf("EventBridge permission %q not found", statementID),
-			LastResponse: output,
-		}
-	}
-
-	err := json.Unmarshal([]byte(*output.Policy), &policyDoc)
-	if err != nil {
-		return nil, fmt.Errorf("reading EventBridge permission (%s): %w", statementID, err)
-	}
-
-	return FindPermissionPolicyStatementByID(&policyDoc, statementID)
-}
-
-func resourcePermissionUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourcePermissionUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).EventsConn(ctx)
+	conn := meta.(*conns.AWSClient).EventsClient(ctx)
 
-	eventBusName, statementID, err := PermissionParseResourceID(d.Id())
+	eventBusName, statementID, err := permissionParseResourceID(d.Id())
 	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "updating EventBridge permission (%s): %s", d.Id(), err)
+		return sdkdiag.AppendFromErr(diags, err)
 	}
+
 	input := eventbridge.PutPermissionInput{
-		Action:       aws.String(d.Get("action").(string)),
-		Condition:    expandCondition(d.Get("condition").([]interface{})),
+		Action:       aws.String(d.Get(names.AttrAction).(string)),
+		Condition:    expandCondition(d.Get(names.AttrCondition).([]any)),
 		EventBusName: aws.String(eventBusName),
-		Principal:    aws.String(d.Get("principal").(string)),
+		Principal:    aws.String(d.Get(names.AttrPrincipal).(string)),
 		StatementId:  aws.String(statementID),
 	}
 
-	_, err = conn.PutPermissionWithContext(ctx, &input)
+	_, err = conn.PutPermission(ctx, &input)
+
 	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "updating EventBridge permission (%s): %s", d.Id(), err)
+		return sdkdiag.AppendErrorf(diags, "updating EventBridge Permission (%s): %s", d.Id(), err)
 	}
 
 	return append(diags, resourcePermissionRead(ctx, d, meta)...)
 }
 
-func resourcePermissionDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourcePermissionDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).EventsConn(ctx)
+	conn := meta.(*conns.AWSClient).EventsClient(ctx)
 
-	eventBusName, statementID, err := PermissionParseResourceID(d.Id())
+	eventBusName, statementID, err := permissionParseResourceID(d.Id())
 	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "deleting EventBridge permission (%s): %s", d.Id(), err)
+		return sdkdiag.AppendFromErr(diags, err)
 	}
+
+	log.Printf("[DEBUG] Deleting EventBridge Permission: %s", d.Id())
 	input := eventbridge.RemovePermissionInput{
 		EventBusName: aws.String(eventBusName),
 		StatementId:  aws.String(statementID),
 	}
+	_, err = conn.RemovePermission(ctx, &input)
 
-	log.Printf("[DEBUG] Delete EventBridge permission: %s", input)
-	_, err = conn.RemovePermissionWithContext(ctx, &input)
-	if tfawserr.ErrCodeEquals(err, eventbridge.ErrCodeResourceNotFoundException) {
+	if errs.IsA[*types.ResourceNotFoundException](err) {
 		return diags
 	}
+
 	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "deleting EventBridge permission (%s): %s", d.Id(), err)
+		return sdkdiag.AppendErrorf(diags, "deleting EventBridge Permission (%s): %s", d.Id(), err)
 	}
 	return diags
 }
 
-// https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_PutPermission.html#API_PutPermission_RequestParameters
-func validatePermissionAction(v interface{}, k string) (ws []string, es []error) {
-	value := v.(string)
-	if (len(value) < 1) || (len(value) > 64) {
-		es = append(es, fmt.Errorf("%q must be between 1 and 64 characters", k))
+func findPermissionByTwoPartKey(ctx context.Context, conn *eventbridge.Client, eventBusName, statementID string) (*permissionPolicyStatement, error) {
+	output, err := findEventBusPolicyByName(ctx, conn, eventBusName)
+
+	if err != nil {
+		return nil, err
 	}
 
-	if !regexache.MustCompile(`^events:[a-zA-Z]+$`).MatchString(value) {
-		es = append(es, fmt.Errorf("%q must be: events: followed by one or more alphabetic characters", k))
+	var policyDoc permissionPolicyDoc
+	if err := json.Unmarshal([]byte(aws.ToString(output)), &policyDoc); err != nil {
+		return nil, err
 	}
-	return
+
+	for _, statement := range policyDoc.Statements {
+		if statement.Sid == statementID {
+			return &statement, nil
+		}
+	}
+
+	return nil, &retry.NotFoundError{}
 }
 
-// https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_PutPermission.html#API_PutPermission_RequestParameters
-func validatePermissionPrincipal(v interface{}, k string) (ws []string, es []error) {
-	value := v.(string)
-	if !regexache.MustCompile(`^(\d{12}|\*)$`).MatchString(value) {
-		es = append(es, fmt.Errorf("%q must be * or a 12 digit AWS account ID", k))
+const permissionResourceIDSeparator = "/"
+
+func permissionCreateResourceID(eventBusName, statementID string) string {
+	if eventBusName == "" || eventBusName == defaultEventBusName {
+		return statementID
 	}
-	return
+
+	parts := []string{eventBusName, statementID}
+	id := strings.Join(parts, permissionResourceIDSeparator)
+
+	return id
 }
 
-// https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_PutPermission.html#API_PutPermission_RequestParameters
-func validatePermissionStatementID(v interface{}, k string) (ws []string, es []error) {
-	value := v.(string)
-	if (len(value) < 1) || (len(value) > 64) {
-		es = append(es, fmt.Errorf("%q must be between 1 and 64 characters", k))
+func permissionParseResourceID(id string) (string, string, error) {
+	parts := strings.Split(id, permissionResourceIDSeparator)
+
+	if len(parts) == 1 && parts[0] != "" {
+		return defaultEventBusName, parts[0], nil
+	}
+	if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+		return parts[0], parts[1], nil
 	}
 
-	if !regexache.MustCompile(`^[a-zA-Z0-9-_]+$`).MatchString(value) {
-		es = append(es, fmt.Errorf("%q must be one or more alphanumeric, hyphen, or underscore characters", k))
-	}
-	return
+	return "", "", fmt.Errorf("unexpected format for ID (%[1]s), expected EVENTBUSNAME%[2]sSTATEMENTID or STATEMENTID", id, permissionResourceIDSeparator)
 }
 
 // PermissionPolicyDoc represents the Policy attribute of DescribeEventBus
 // See also: https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_DescribeEventBus.html
-type PermissionPolicyDoc struct {
+type permissionPolicyDoc struct {
 	Version    string
 	ID         string                      `json:"Id,omitempty"`
-	Statements []PermissionPolicyStatement `json:"Statement"`
-}
-
-// String returns the string representation
-func (d PermissionPolicyDoc) String() string {
-	return awsutil.Prettify(d)
-}
-
-// GoString returns the string representation
-func (d PermissionPolicyDoc) GoString() string {
-	return d.String()
+	Statements []permissionPolicyStatement `json:"Statement"`
 }
 
 // PermissionPolicyStatement represents the Statement attribute of PermissionPolicyDoc
 // See also: https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_DescribeEventBus.html
-type PermissionPolicyStatement struct {
+type permissionPolicyStatement struct {
 	Sid       string
 	Effect    string
 	Action    string
-	Condition *PermissionPolicyStatementCondition `json:"Condition,omitempty"`
-	Principal interface{}                         // "*" or {"AWS": "arn:aws:iam::111111111111:root"}
+	Condition *permissionPolicyStatementCondition `json:"Condition,omitempty"`
+	Principal any                                 // "*" or {"AWS": "arn:aws:iam::111111111111:root"}
 	Resource  string
-}
-
-// String returns the string representation
-func (s PermissionPolicyStatement) String() string {
-	return awsutil.Prettify(s)
-}
-
-// GoString returns the string representation
-func (s PermissionPolicyStatement) GoString() string {
-	return s.String()
 }
 
 // PermissionPolicyStatementCondition represents the Condition attribute of PermissionPolicyStatement
 // See also: https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_DescribeEventBus.html
-type PermissionPolicyStatementCondition struct {
+type permissionPolicyStatementCondition struct {
 	Key   string
 	Type  string
 	Value string
 }
 
-// String returns the string representation
-func (c PermissionPolicyStatementCondition) String() string {
-	return awsutil.Prettify(c)
-}
-
-// GoString returns the string representation
-func (c PermissionPolicyStatementCondition) GoString() string {
-	return c.String()
-}
-
-func (c *PermissionPolicyStatementCondition) UnmarshalJSON(b []byte) error {
-	var out PermissionPolicyStatementCondition
+func (c *permissionPolicyStatementCondition) UnmarshalJSON(b []byte) error {
+	var out permissionPolicyStatementCondition
 
 	// JSON representation: \"Condition\":{\"StringEquals\":{\"aws:PrincipalOrgID\":\"o-0123456789\"}}
 	var data map[string]map[string]string
@@ -365,7 +307,7 @@ func (c *PermissionPolicyStatementCondition) UnmarshalJSON(b []byte) error {
 
 	for typeKey, typeValue := range data {
 		for conditionKey, conditionValue := range typeValue {
-			out = PermissionPolicyStatementCondition{
+			out = permissionPolicyStatementCondition{
 				Key:   conditionKey,
 				Type:  typeKey,
 				Value: conditionValue,
@@ -377,48 +319,67 @@ func (c *PermissionPolicyStatementCondition) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-func FindPermissionPolicyStatementByID(policy *PermissionPolicyDoc, id string) (
-	*PermissionPolicyStatement, error) {
-	log.Printf("[DEBUG] Finding statement (%s) in EventBridge permission policy: %s", id, policy)
-	for _, statement := range policy.Statements {
-		if statement.Sid == id {
-			return &statement, nil
-		}
-	}
-
-	return nil, &retry.NotFoundError{
-		LastRequest:  id,
-		LastResponse: policy,
-		Message:      fmt.Sprintf("Failed to find statement (%s) in EventBridge permission policy: %s", id, policy),
-	}
-}
-
-func expandCondition(l []interface{}) *eventbridge.Condition {
+func expandCondition(l []any) *types.Condition {
 	if len(l) == 0 || l[0] == nil {
 		return nil
 	}
 
-	m := l[0].(map[string]interface{})
+	m := l[0].(map[string]any)
 
-	condition := &eventbridge.Condition{
-		Key:   aws.String(m["key"].(string)),
-		Type:  aws.String(m["type"].(string)),
-		Value: aws.String(m["value"].(string)),
+	condition := &types.Condition{
+		Key:   aws.String(m[names.AttrKey].(string)),
+		Type:  aws.String(m[names.AttrType].(string)),
+		Value: aws.String(m[names.AttrValue].(string)),
 	}
 
 	return condition
 }
 
-func flattenPermissionPolicyStatementCondition(c *PermissionPolicyStatementCondition) []interface{} {
+func flattenPermissionPolicyStatementCondition(c *permissionPolicyStatementCondition) []any {
 	if c == nil {
-		return []interface{}{}
+		return []any{}
 	}
 
-	m := map[string]interface{}{
-		"key":   c.Key,
-		"type":  c.Type,
-		"value": c.Value,
+	m := map[string]any{
+		names.AttrKey:   c.Key,
+		names.AttrType:  c.Type,
+		names.AttrValue: c.Value,
 	}
 
-	return []interface{}{m}
+	return []any{m}
+}
+
+// https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_PutPermission.html#API_PutPermission_RequestParameters
+func validatePermissionAction(v any, k string) (ws []string, es []error) {
+	value := v.(string)
+	if (len(value) < 1) || (len(value) > 64) {
+		es = append(es, fmt.Errorf("%q must be between 1 and 64 characters", k))
+	}
+
+	if !regexache.MustCompile(`^events:[A-Za-z]+$`).MatchString(value) {
+		es = append(es, fmt.Errorf("%q must be: events: followed by one or more alphabetic characters", k))
+	}
+	return
+}
+
+// https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_PutPermission.html#API_PutPermission_RequestParameters
+func validatePermissionPrincipal(v any, k string) (ws []string, es []error) {
+	value := v.(string)
+	if !regexache.MustCompile(`^(\d{12}|\*)$`).MatchString(value) {
+		es = append(es, fmt.Errorf("%q must be * or a 12 digit AWS account ID", k))
+	}
+	return
+}
+
+// https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_PutPermission.html#API_PutPermission_RequestParameters
+func validatePermissionStatementID(v any, k string) (ws []string, es []error) {
+	value := v.(string)
+	if (len(value) < 1) || (len(value) > 64) {
+		es = append(es, fmt.Errorf("%q must be between 1 and 64 characters", k))
+	}
+
+	if !regexache.MustCompile(`^[0-9A-Za-z_-]+$`).MatchString(value) {
+		es = append(es, fmt.Errorf("%q must be one or more alphanumeric, hyphen, or underscore characters", k))
+	}
+	return
 }

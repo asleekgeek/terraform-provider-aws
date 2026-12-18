@@ -1,79 +1,62 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package kms
 
 import (
 	"fmt"
+	"regexp"
 
 	"github.com/YakDriver/regexache"
-	"github.com/aws/aws-sdk-go/aws/arn"
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
+	lazyvalidation "github.com/hashicorp/terraform-provider-aws/internal/sdkv2/validation/lazy"
 	"github.com/hashicorp/terraform-provider-aws/internal/verify"
 )
 
 const (
-	aliasNameRegexPattern   = `alias/[a-zA-Z0-9/_-]+`
-	multiRegionKeyIdPattern = `mrk-[a-f0-9]{32}`
+	aliasNameCharPattern    = `[0-9A-Za-z_/-]+`
+	aliasNamePattern        = `^` + aliasNamePrefix + aliasNameCharPattern + `$`
+	grantNameCharPattern    = `[0-9A-Za-z_:/-]*`
+	grantNamePattern        = `^` + grantNameCharPattern + `$`
+	multiRegionKeyIDPattern = `mrk-[0-9a-f]{32}`
 )
 
-var (
-	aliasNameRegex     = regexache.MustCompile(`^` + aliasNameRegexPattern + `$`)
-	keyIdRegex         = regexache.MustCompile(`^` + verify.UUIDRegexPattern + `|` + multiRegionKeyIdPattern + `$`)
-	keyIdResourceRegex = regexache.MustCompile(`^key/(` + verify.UUIDRegexPattern + `|` + multiRegionKeyIdPattern + `)$`)
+func aliasNameRegex() *regexp.Regexp {
+	return regexache.MustCompile(aliasNamePattern)
+}
+
+var validGrantName = validation.All(
+	validation.StringLenBetween(0, 256),
+	lazyvalidation.StringMatch(grantNamePattern, "must only contain "+grantNameCharPattern),
 )
 
-func validGrantName(v interface{}, k string) (ws []string, es []error) {
-	value := v.(string)
+var validNameForDataSource = lazyvalidation.StringMatch(
+	aliasNamePattern,
+	"must begin with 'alias/' and only contain "+aliasNameCharPattern,
+)
 
-	if len(value) > 256 {
-		es = append(es, fmt.Errorf("%s can not be greater than 256 characters", k))
-	}
+var validNameForResource = validation.All(
+	lazyvalidation.StringDoesNotMatch(`^`+cmkAliasPrefix, "cannot begin with reserved AWS CMK prefix '"+cmkAliasPrefix+"'"),
+	lazyvalidation.StringMatch(
+		aliasNamePattern,
+		"must begin with 'alias/' and only contain "+aliasNameCharPattern,
+	),
+)
 
-	if !regexache.MustCompile(`^[a-zA-Z0-9:/_-]+$`).MatchString(value) {
-		es = append(es, fmt.Errorf("%s must only contain [a-zA-Z0-9:/_-]", k))
-	}
-
-	return
-}
-
-func validNameForDataSource(v interface{}, k string) (ws []string, es []error) {
-	value := v.(string)
-
-	if !aliasNameRegex.MatchString(value) {
-		es = append(es, fmt.Errorf(
-			"%q must begin with 'alias/' and be comprised of only [a-zA-Z0-9/_-]", k))
-	}
-	return
-}
-
-func validNameForResource(v interface{}, k string) (ws []string, es []error) {
-	value := v.(string)
-
-	if regexache.MustCompile(`^(alias/aws/)`).MatchString(value) {
-		es = append(es, fmt.Errorf("%q cannot begin with reserved AWS CMK prefix 'alias/aws/'", k))
-	}
-
-	if !aliasNameRegex.MatchString(value) {
-		es = append(es, fmt.Errorf(
-			"%q must begin with 'alias/' and be comprised of only [a-zA-Z0-9/_-]", k))
-	}
-	return
-}
-
-var ValidateKey = validation.Any(
-	validateKeyId,
+var validateKey = validation.Any(
+	validateKeyID,
 	validateKeyARN,
 )
 
-var ValidateKeyOrAlias = validation.Any(
-	validateKeyId,
+var validateKeyOrAlias = validation.Any(
+	validateKeyID,
 	validateKeyARN,
 	validateKeyAliasName,
 	validateKeyAliasARN,
 )
 
-var validateKeyId = validation.StringMatch(keyIdRegex, "must be a KMS Key ID")
+var validateKeyID = lazyvalidation.StringMatch(`^`+verify.UUIDRegexPattern+`|`+multiRegionKeyIDPattern+`$`, "must be a KMS Key ID")
 
 func validateKeyARN(v any, k string) (ws []string, errors []error) {
 	value, ok := v.(string)
@@ -87,7 +70,7 @@ func validateKeyARN(v any, k string) (ws []string, errors []error) {
 	}
 
 	if _, err := arn.Parse(value); err != nil {
-		errors = append(errors, fmt.Errorf("%q (%s) is an invalid ARN: %s", k, value, err))
+		errors = append(errors, fmt.Errorf("%q (%s) is an invalid ARN: %w", k, value, err))
 		return
 	}
 
@@ -99,7 +82,7 @@ func validateKeyARN(v any, k string) (ws []string, errors []error) {
 	return
 }
 
-var validateKeyAliasName = validation.StringMatch(aliasNameRegex, "must be a KMS Key Alias")
+var validateKeyAliasName = lazyvalidation.StringMatch(aliasNamePattern, "must be a KMS Key Alias")
 
 func validateKeyAliasARN(v any, k string) (ws []string, errors []error) {
 	value, ok := v.(string)
@@ -113,7 +96,7 @@ func validateKeyAliasARN(v any, k string) (ws []string, errors []error) {
 	}
 
 	if _, err := arn.Parse(value); err != nil {
-		errors = append(errors, fmt.Errorf("%q (%s) is an invalid ARN: %s", k, value, err))
+		errors = append(errors, fmt.Errorf("%q (%s) is an invalid ARN: %w", k, value, err))
 		return
 	}
 

@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package ssm_test
@@ -7,21 +7,20 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/service/ssm"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccSSMParametersByPathDataSource_basic(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "data.aws_ssm_parameters_by_path.test"
-	rName1 := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	rName2 := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName1 := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	rName2 := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, ssm.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -31,8 +30,8 @@ func TestAccSSMParametersByPathDataSource_basic(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "names.#", "2"),
 					resource.TestCheckResourceAttr(resourceName, "types.#", "2"),
 					resource.TestCheckResourceAttr(resourceName, "values.#", "2"),
-					resource.TestCheckResourceAttr(resourceName, "with_decryption", "false"),
-					resource.TestCheckResourceAttr(resourceName, "recursive", "false"),
+					resource.TestCheckResourceAttr(resourceName, "with_decryption", acctest.CtFalse),
+					resource.TestCheckResourceAttr(resourceName, "recursive", acctest.CtFalse),
 				),
 			},
 		},
@@ -75,11 +74,11 @@ data "aws_ssm_parameters_by_path" "test" {
 func TestAccSSMParametersByPathDataSource_withRecursion(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "data.aws_ssm_parameters_by_path.recursive"
-	pathPrefix := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	pathPrefix := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, ssm.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -89,7 +88,7 @@ func TestAccSSMParametersByPathDataSource_withRecursion(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "names.#", "2"),
 					resource.TestCheckResourceAttr(resourceName, "types.#", "2"),
 					resource.TestCheckResourceAttr(resourceName, "values.#", "2"),
-					resource.TestCheckResourceAttr(resourceName, "recursive", "true"),
+					resource.TestCheckResourceAttr(resourceName, "recursive", acctest.CtTrue),
 				),
 			},
 		},

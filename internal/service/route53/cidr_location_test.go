@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package route53_test
@@ -8,36 +8,34 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/service/route53"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tfroute53 "github.com/hashicorp/terraform-provider-aws/internal/service/route53"
-	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccRoute53CIDRLocation_basic(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_route53_cidr_location.test"
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	locationName := sdkacctest.RandString(16)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	locationName := acctest.RandString(t, 16)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, route53.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.Route53ServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckCIDRLocationDestroy(ctx),
+		CheckDestroy:             testAccCheckCIDRLocationDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccCIDRLocation_basic(rName, locationName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCIDRLocationExists(ctx, resourceName),
+					testAccCheckCIDRLocationExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "cidr_blocks.#", "2"),
 					resource.TestCheckTypeSetElemAttr(resourceName, "cidr_blocks.*", "200.5.3.0/24"),
 					resource.TestCheckTypeSetElemAttr(resourceName, "cidr_blocks.*", "200.6.3.0/24"),
-					resource.TestCheckResourceAttr(resourceName, "name", locationName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, locationName),
 				),
 			},
 			{
@@ -67,7 +65,7 @@ func TestAccRoute53CIDRLocation_disappears(t *testing.T) {
 
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, route53.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.Route53ServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		CheckDestroy:             testAccCheckCIDRLocationDestroy(ctx),
 		Steps: []resource.TestStep{
@@ -78,6 +76,14 @@ func TestAccRoute53CIDRLocation_disappears(t *testing.T) {
 					acctest.CheckFrameworkResourceDisappears(acctest.Provider, tfroute53.ResourceCIDRLocation, resourceName),
 				),
 				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
 			},
 		},
 	})
@@ -87,23 +93,23 @@ func TestAccRoute53CIDRLocation_disappears(t *testing.T) {
 func TestAccRoute53CIDRLocation_update(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_route53_cidr_location.test"
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	locationName := sdkacctest.RandString(16)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	locationName := acctest.RandString(t, 16)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, route53.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.Route53ServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckCIDRLocationDestroy(ctx),
+		CheckDestroy:             testAccCheckCIDRLocationDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccCIDRLocation_basic(rName, locationName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCIDRLocationExists(ctx, resourceName),
+					testAccCheckCIDRLocationExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "cidr_blocks.#", "2"),
 					resource.TestCheckTypeSetElemAttr(resourceName, "cidr_blocks.*", "200.5.3.0/24"),
 					resource.TestCheckTypeSetElemAttr(resourceName, "cidr_blocks.*", "200.6.3.0/24"),
-					resource.TestCheckResourceAttr(resourceName, "name", locationName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, locationName),
 				),
 			},
 			{
@@ -114,36 +120,30 @@ func TestAccRoute53CIDRLocation_update(t *testing.T) {
 			{
 				Config: testAccCIDRLocation_updated(rName, locationName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCIDRLocationExists(ctx, resourceName),
+					testAccCheckCIDRLocationExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "cidr_blocks.#", "3"),
 					resource.TestCheckTypeSetElemAttr(resourceName, "cidr_blocks.*", "200.5.2.0/24"),
 					resource.TestCheckTypeSetElemAttr(resourceName, "cidr_blocks.*", "200.6.3.0/24"),
 					resource.TestCheckTypeSetElemAttr(resourceName, "cidr_blocks.*", "200.6.5.0/24"),
-					resource.TestCheckResourceAttr(resourceName, "name", locationName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, locationName),
 				),
 			},
 		},
 	})
 }
 
-func testAccCheckCIDRLocationDestroy(ctx context.Context) resource.TestCheckFunc {
+func testAccCheckCIDRLocationDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		conn := acctest.Provider.Meta().(*conns.AWSClient).Route53Conn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).Route53Client(ctx)
 
 		for _, rs := range s.RootModule().Resources {
 			if rs.Type != "aws_route53_cidr_location" {
 				continue
 			}
 
-			collectionID, name, err := tfroute53.CIDRLocationParseResourceID(rs.Primary.ID)
+			_, err := tfroute53.FindCIDRLocationByTwoPartKey(ctx, conn, rs.Primary.Attributes["cidr_collection_id"], rs.Primary.Attributes[names.AttrName])
 
-			if err != nil {
-				return err
-			}
-
-			_, err = tfroute53.FindCIDRLocationByTwoPartKey(ctx, conn, collectionID, name)
-
-			if tfresource.NotFound(err) {
+			if retry.NotFound(err) {
 				continue
 			}
 
@@ -158,26 +158,16 @@ func testAccCheckCIDRLocationDestroy(ctx context.Context) resource.TestCheckFunc
 	}
 }
 
-func testAccCheckCIDRLocationExists(ctx context.Context, n string) resource.TestCheckFunc {
+func testAccCheckCIDRLocationExists(ctx context.Context, t *testing.T, n string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		rs, ok := s.RootModule().Resources[n]
 		if !ok {
 			return fmt.Errorf("Not found: %s", n)
 		}
 
-		if rs.Primary.ID == "" {
-			return fmt.Errorf("No Route 53 CIDR Collection ID is set")
-		}
+		conn := acctest.ProviderMeta(ctx, t).Route53Client(ctx)
 
-		collectionID, name, err := tfroute53.CIDRLocationParseResourceID(rs.Primary.ID)
-
-		if err != nil {
-			return err
-		}
-
-		conn := acctest.Provider.Meta().(*conns.AWSClient).Route53Conn(ctx)
-
-		_, err = tfroute53.FindCIDRLocationByTwoPartKey(ctx, conn, collectionID, name)
+		_, err := tfroute53.FindCIDRLocationByTwoPartKey(ctx, conn, rs.Primary.Attributes["cidr_collection_id"], rs.Primary.Attributes[names.AttrName])
 
 		return err
 	}

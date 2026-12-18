@@ -1,102 +1,102 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package elasticache
 
 import (
 	"context"
 
-	"github.com/aws/aws-sdk-go/aws"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-// @SDKDataSource("aws_elasticache_user")
-func DataSourceUser() *schema.Resource {
+// @SDKDataSource("aws_elasticache_user", name="User")
+func dataSourceUser() *schema.Resource {
 	return &schema.Resource{
 		ReadWithoutTimeout: dataSourceUserRead,
 
-		Schema: map[string]*schema.Schema{
-			"access_string": {
-				Type:     schema.TypeString,
-				Optional: true,
-			},
-			"authentication_mode": {
-				Type:     schema.TypeList,
-				Optional: true,
-				Elem: &schema.Resource{
-					Schema: map[string]*schema.Schema{
-						"password_count": {
-							Optional: true,
-							Type:     schema.TypeInt,
-						},
-						"type": {
-							Optional: true,
-							Type:     schema.TypeString,
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				"access_string": {
+					Type:     schema.TypeString,
+					Optional: true,
+				},
+				"authentication_mode": {
+					Type:     schema.TypeList,
+					Optional: true,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							"password_count": {
+								Optional: true,
+								Type:     schema.TypeInt,
+							},
+							names.AttrType: {
+								Optional: true,
+								Type:     schema.TypeString,
+							},
 						},
 					},
 				},
-			},
-			"engine": {
-				Type:     schema.TypeString,
-				Optional: true,
-			},
-			"no_password_required": {
-				Type:     schema.TypeBool,
-				Optional: true,
-			},
-			"passwords": {
-				Type:      schema.TypeSet,
-				Optional:  true,
-				Elem:      &schema.Schema{Type: schema.TypeString},
-				Set:       schema.HashString,
-				Sensitive: true,
-			},
-			"user_id": {
-				Type:     schema.TypeString,
-				Required: true,
-			},
-			"user_name": {
-				Type:     schema.TypeString,
-				Optional: true,
-			},
+				names.AttrEngine: {
+					Type:     schema.TypeString,
+					Optional: true,
+				},
+				"no_password_required": {
+					Type:     schema.TypeBool,
+					Optional: true,
+				},
+				"passwords": {
+					Type:      schema.TypeSet,
+					Optional:  true,
+					Elem:      &schema.Schema{Type: schema.TypeString},
+					Set:       schema.HashString,
+					Sensitive: true,
+				},
+				"user_id": {
+					Type:     schema.TypeString,
+					Required: true,
+				},
+				names.AttrUserName: {
+					Type:     schema.TypeString,
+					Optional: true,
+				},
+			}
 		},
 	}
 }
 
-func dataSourceUserRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func dataSourceUserRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).ElastiCacheConn(ctx)
+	conn := meta.(*conns.AWSClient).ElastiCacheClient(ctx)
 
-	user, err := FindUserByID(ctx, conn, d.Get("user_id").(string))
-	if tfresource.NotFound(err) {
-		return sdkdiag.AppendErrorf(diags, "reading ElastiCache Cache Cluster (%s): Not found. Please change your search criteria and try again: %s", d.Get("user_id").(string), err)
-	}
+	user, err := findUserByID(ctx, conn, d.Get("user_id").(string))
+
 	if err != nil {
-		return sdkdiag.AppendErrorf(diags, "reading ElastiCache Cache Cluster (%s): %s", d.Get("user_id").(string), err)
+		return sdkdiag.AppendFromErr(diags, tfresource.SingularDataSourceFindError("ElastiCache User", err))
 	}
 
-	d.SetId(aws.StringValue(user.UserId))
-
+	d.SetId(aws.ToString(user.UserId))
 	d.Set("access_string", user.AccessString)
-
 	if v := user.Authentication; v != nil {
-		authenticationMode := map[string]interface{}{
-			"password_count": aws.Int64Value(v.PasswordCount),
-			"type":           aws.StringValue(v.Type),
+		tfMap := map[string]any{
+			"password_count": aws.ToInt32(v.PasswordCount),
+			names.AttrType:   string(v.Type),
 		}
 
-		if err := d.Set("authentication_mode", []interface{}{authenticationMode}); err != nil {
+		if err := d.Set("authentication_mode", []any{tfMap}); err != nil {
 			return sdkdiag.AppendErrorf(diags, "setting authentication_mode: %s", err)
 		}
 	}
-
-	d.Set("engine", user.Engine)
+	d.Set(names.AttrEngine, user.Engine)
 	d.Set("user_id", user.UserId)
-	d.Set("user_name", user.UserName)
+	d.Set(names.AttrUserName, user.UserName)
 
 	return diags
 }

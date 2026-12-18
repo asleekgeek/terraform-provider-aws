@@ -1,10 +1,21 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package sweep
 
-import "context"
+import (
+	"context"
+
+	"github.com/hashicorp/terraform-plugin-log/tfsdklog"
+	"github.com/hashicorp/terraform-provider-aws/internal/sweep/internal/log"
+)
 
 func Context(region string) context.Context {
-	return context.Background()
+	ctx := context.Background()
+
+	ctx = tfsdklog.ContextWithStandardLogging(ctx, "sweep")
+
+	ctx = log.Logger(ctx, "sweeper", region)
+
+	return ctx
 }

@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package securityhub_test
@@ -8,32 +8,31 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/securityhub"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
+	tfsecurityhub "github.com/hashicorp/terraform-provider-aws/internal/service/securityhub"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func testAccInviteAccepter_basic(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_securityhub_invite_accepter.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			acctest.PreCheckAlternateAccount(t)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, securityhub.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SecurityHubServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5FactoriesAlternate(ctx, t),
-		CheckDestroy:             testAccCheckInviteAccepterDestroy(ctx),
+		CheckDestroy:             testAccCheckInviteAccepterDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccInviteAccepterConfig_basic(acctest.DefaultEmailAddress),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckInviteAccepterExists(ctx, resourceName),
+					testAccCheckInviteAccepterExists(ctx, t, resourceName),
 				),
 			},
 			{
@@ -46,55 +45,41 @@ func testAccInviteAccepter_basic(t *testing.T) {
 	})
 }
 
-func testAccCheckInviteAccepterExists(ctx context.Context, resourceName string) resource.TestCheckFunc {
+func testAccCheckInviteAccepterExists(ctx context.Context, t *testing.T, n string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		_, ok := s.RootModule().Resources[resourceName]
+		_, ok := s.RootModule().Resources[n]
 		if !ok {
-			return fmt.Errorf("Not found: %s", resourceName)
+			return fmt.Errorf("Not found: %s", n)
 		}
 
-		conn := acctest.Provider.Meta().(*conns.AWSClient).SecurityHubConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).SecurityHubClient(ctx)
 
-		resp, err := conn.GetMasterAccountWithContext(ctx, &securityhub.GetMasterAccountInput{})
+		_, err := tfsecurityhub.FindMasterAccount(ctx, conn)
 
-		if err != nil {
-			return fmt.Errorf("error retrieving Security Hub master account: %w", err)
-		}
-
-		if resp == nil || resp.Master == nil || aws.StringValue(resp.Master.AccountId) == "" {
-			return fmt.Errorf("Security Hub master account not found for: %s", resourceName)
-		}
-
-		return nil
+		return err
 	}
 }
 
-func testAccCheckInviteAccepterDestroy(ctx context.Context) resource.TestCheckFunc {
+func testAccCheckInviteAccepterDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		conn := acctest.Provider.Meta().(*conns.AWSClient).SecurityHubConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).SecurityHubClient(ctx)
 
 		for _, rs := range s.RootModule().Resources {
 			if rs.Type != "aws_securityhub_invite_accepter" {
 				continue
 			}
 
-			resp, err := conn.GetMasterAccountWithContext(ctx, &securityhub.GetMasterAccountInput{})
-			if tfawserr.ErrCodeEquals(err, securityhub.ErrCodeResourceNotFoundException) {
+			_, err := tfsecurityhub.FindMasterAccount(ctx, conn)
+
+			if retry.NotFound(err) {
 				continue
 			}
-			// If Security Hub is not enabled, the API returns "BadRequestException"
-			if tfawserr.ErrCodeEquals(err, "BadRequestException") {
-				continue
-			}
+
 			if err != nil {
-				return fmt.Errorf("error retrieving Security Hub master account: %w", err)
+				return err
 			}
 
-			if resp == nil || resp.Master == nil || aws.StringValue(resp.Master.AccountId) == "" {
-				continue
-			}
-
-			return fmt.Errorf("Security Hub master account still configured: %s", aws.StringValue(resp.Master.AccountId))
+			return fmt.Errorf("Security Hub Master Account (%s) still exists", rs.Primary.ID)
 		}
 		return nil
 	}

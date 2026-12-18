@@ -1,24 +1,49 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
-
-//go:build sweep
-// +build sweep
 
 package s3control
 
 import (
+	"context"
 	"fmt"
 	"log"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/aws/endpoints"
-	"github.com/aws/aws-sdk-go/service/s3control"
-	multierror "github.com/hashicorp/go-multierror"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3control"
+	"github.com/hashicorp/aws-sdk-go-base/v2/endpoints"
+	"github.com/hashicorp/aws-sdk-go-base/v2/tfawserr"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/flex"
 	"github.com/hashicorp/terraform-provider-aws/internal/sweep"
+	"github.com/hashicorp/terraform-provider-aws/internal/sweep/awsv2"
+	"github.com/hashicorp/terraform-provider-aws/internal/sweep/framework"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-func init() {
+func RegisterSweepers() {
+	resource.AddTestSweepers("aws_s3control_access_grant", &resource.Sweeper{
+		Name: "aws_s3control_access_grant",
+		F:    sweepAccessGrants,
+	})
+
+	resource.AddTestSweepers("aws_s3control_access_grants_location", &resource.Sweeper{
+		Name: "aws_s3control_access_grants_location",
+		F:    sweepAccessGrantsLocations,
+		Dependencies: []string{
+			"aws_s3control_access_grant",
+		},
+	})
+
+	resource.AddTestSweepers("aws_s3control_access_grants_instance", &resource.Sweeper{
+		Name: "aws_s3control_access_grants_instance",
+		F:    sweepAccessGrantsInstances,
+		Dependencies: []string{
+			"aws_s3control_access_grants_location",
+		},
+	})
+
 	resource.AddTestSweepers("aws_s3_access_point", &resource.Sweeper{
 		Name: "aws_s3_access_point",
 		F:    sweepAccessPoints,
@@ -37,63 +62,184 @@ func init() {
 		F:    sweepObjectLambdaAccessPoints,
 	})
 
-	resource.AddTestSweepers("aws_s3control_storage_lens_configuration", &resource.Sweeper{
-		Name: "aws_s3control_storage_lens_configuration",
-		F:    sweepStorageLensConfigurations,
-	})
+	awsv2.Register("aws_s3control_storage_lens_configuration", sweepStorageLensConfigurations)
+}
+
+func sweepAccessGrants(region string) error {
+	ctx := sweep.Context(region)
+	client, err := sweep.SharedRegionalSweepClient(ctx, region)
+	if err != nil {
+		return fmt.Errorf("getting client: %w", err)
+	}
+	conn := client.S3ControlClient(ctx)
+	accountID := client.AccountID(ctx)
+	input := &s3control.ListAccessGrantsInput{
+		AccountId: aws.String(accountID),
+	}
+	sweepResources := make([]sweep.Sweepable, 0)
+
+	pages := s3control.NewListAccessGrantsPaginator(conn, input)
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+
+		if awsv2.SkipSweepError(err) {
+			log.Printf("[WARN] Skipping S3 Access Grant sweep for %s: %s", region, err)
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("error listing S3 Access Grants (%s): %w", region, err)
+		}
+
+		for _, v := range page.AccessGrantsList {
+			sweepResources = append(sweepResources, framework.NewSweepResource(newAccessGrantResource, client,
+				framework.NewAttribute(names.AttrID, fmt.Sprintf("%s%s%s", accountID, flex.ResourceIdSeparator, aws.ToString(v.AccessGrantId))),
+			))
+		}
+	}
+
+	err = sweep.SweepOrchestrator(ctx, sweepResources)
+
+	if err != nil {
+		return fmt.Errorf("error sweeping S3 Access Grants (%s): %w", region, err)
+	}
+
+	return nil
+}
+
+func sweepAccessGrantsInstances(region string) error {
+	ctx := sweep.Context(region)
+	client, err := sweep.SharedRegionalSweepClient(ctx, region)
+	if err != nil {
+		return fmt.Errorf("getting client: %w", err)
+	}
+	conn := client.S3ControlClient(ctx)
+	accountID := client.AccountID(ctx)
+	input := &s3control.ListAccessGrantsInstancesInput{
+		AccountId: aws.String(accountID),
+	}
+	sweepResources := make([]sweep.Sweepable, 0)
+
+	pages := s3control.NewListAccessGrantsInstancesPaginator(conn, input)
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+
+		if awsv2.SkipSweepError(err) {
+			log.Printf("[WARN] Skipping S3 Access Grants Instance sweep for %s: %s", region, err)
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("error listing S3 Access Grants Instances (%s): %w", region, err)
+		}
+
+		for range page.AccessGrantsInstancesList {
+			sweepResources = append(sweepResources, framework.NewSweepResource(newAccessGrantsInstanceResource, client,
+				framework.NewAttribute(names.AttrID, accountID),
+			))
+		}
+	}
+
+	err = sweep.SweepOrchestrator(ctx, sweepResources)
+
+	if err != nil {
+		return fmt.Errorf("error sweeping S3 Access Grants Instances (%s): %w", region, err)
+	}
+
+	return nil
+}
+
+func sweepAccessGrantsLocations(region string) error {
+	ctx := sweep.Context(region)
+	client, err := sweep.SharedRegionalSweepClient(ctx, region)
+	if err != nil {
+		return fmt.Errorf("getting client: %w", err)
+	}
+	conn := client.S3ControlClient(ctx)
+	accountID := client.AccountID(ctx)
+	input := &s3control.ListAccessGrantsLocationsInput{
+		AccountId: aws.String(accountID),
+	}
+	sweepResources := make([]sweep.Sweepable, 0)
+
+	pages := s3control.NewListAccessGrantsLocationsPaginator(conn, input)
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+
+		if awsv2.SkipSweepError(err) {
+			log.Printf("[WARN] Skipping S3 Access Grants Location sweep for %s: %s", region, err)
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("error listing S3 Access Grants Locations (%s): %w", region, err)
+		}
+
+		for _, v := range page.AccessGrantsLocationsList {
+			sweepResources = append(sweepResources, framework.NewSweepResource(newAccessGrantsLocationResource, client,
+				framework.NewAttribute(names.AttrID, fmt.Sprintf("%s%s%s", accountID, flex.ResourceIdSeparator, aws.ToString(v.AccessGrantsLocationId))),
+			))
+		}
+	}
+
+	err = sweep.SweepOrchestrator(ctx, sweepResources)
+
+	if err != nil {
+		return fmt.Errorf("error sweeping S3 Access Grants Locations (%s): %w", region, err)
+	}
+
+	return nil
 }
 
 func sweepAccessPoints(region string) error {
 	ctx := sweep.Context(region)
 	client, err := sweep.SharedRegionalSweepClient(ctx, region)
 	if err != nil {
-		return fmt.Errorf("error getting client: %s", err)
+		return fmt.Errorf("getting client: %w", err)
 	}
-	conn := client.S3ControlConn(ctx)
-	accountID := client.AccountID
+	conn := client.S3ControlClient(ctx)
+	accountID := client.AccountID(ctx)
 	input := &s3control.ListAccessPointsInput{
 		AccountId: aws.String(accountID),
 	}
 	sweepResources := make([]sweep.Sweepable, 0)
-	var sweeperErrs *multierror.Error
 
-	err = conn.ListAccessPointsPagesWithContext(ctx, input, func(page *s3control.ListAccessPointsOutput, lastPage bool) bool {
-		if page == nil {
-			return !lastPage
+	pages := s3control.NewListAccessPointsPaginator(conn, input)
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+
+		if awsv2.SkipSweepError(err) {
+			log.Printf("[WARN] Skipping S3 Access Point sweep for %s: %s", region, err)
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("error listing S3 Access Points (%s): %w", region, err)
 		}
 
 		for _, v := range page.AccessPointList {
+			arn := aws.ToString(v.AccessPointArn)
+			id, err := accessPointCreateResourceID(arn)
+			if err != nil {
+				log.Printf("[WARN] S3 Access Point (%s): %s", arn, err)
+				continue
+			}
+
 			r := resourceAccessPoint()
 			d := r.Data(nil)
-			if id, err := AccessPointCreateResourceID(aws.StringValue(v.AccessPointArn)); err != nil {
-				sweeperErrs = multierror.Append(sweeperErrs, err)
-				continue
-			} else {
-				d.SetId(id)
-			}
+			d.SetId(id)
 
 			sweepResources = append(sweepResources, sweep.NewSweepResource(r, d, client))
 		}
-
-		return !lastPage
-	})
-
-	if sweep.SkipSweepError(err) {
-		log.Printf("[WARN] Skipping S3 Access Point sweep for %s: %s", region, err)
-		return sweeperErrs.ErrorOrNil()
-	}
-
-	if err != nil {
-		return fmt.Errorf("error listing S3 Access Points (%s): %w", region, err)
 	}
 
 	err = sweep.SweepOrchestrator(ctx, sweepResources)
 
 	if err != nil {
-		sweeperErrs = multierror.Append(sweeperErrs, fmt.Errorf("error sweeping S3 Access Points (%s): %w", region, err))
+		return fmt.Errorf("error sweeping S3 Access Points (%s): %w", region, err)
 	}
 
-	return sweeperErrs.ErrorOrNil()
+	return nil
 }
 
 func sweepMultiRegionAccessPoints(region string) error {
@@ -102,41 +248,37 @@ func sweepMultiRegionAccessPoints(region string) error {
 		log.Printf("[WARN] Skipping S3 Multi-Region Access Point sweep for region: %s", region)
 		return nil
 	}
-
 	client, err := sweep.SharedRegionalSweepClient(ctx, region)
 	if err != nil {
-		return fmt.Errorf("error getting client: %s", err)
+		return fmt.Errorf("getting client: %w", err)
 	}
-	conn := client.S3ControlConn(ctx)
-	accountID := client.AccountID
+	conn := client.S3ControlClient(ctx)
+	accountID := client.AccountID(ctx)
 	input := &s3control.ListMultiRegionAccessPointsInput{
 		AccountId: aws.String(accountID),
 	}
 	sweepResources := make([]sweep.Sweepable, 0)
 
-	err = conn.ListMultiRegionAccessPointsPagesWithContext(ctx, input, func(page *s3control.ListMultiRegionAccessPointsOutput, lastPage bool) bool {
-		if page == nil {
-			return !lastPage
+	pages := s3control.NewListMultiRegionAccessPointsPaginator(conn, input)
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+
+		if awsv2.SkipSweepError(err) {
+			log.Printf("[WARN] Skipping S3 Multi-Region Access Point sweep for %s: %s", region, err)
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("error listing S3 Multi-Region Access Points (%s): %w", region, err)
 		}
 
 		for _, v := range page.AccessPoints {
 			r := resourceMultiRegionAccessPoint()
 			d := r.Data(nil)
-			d.SetId(MultiRegionAccessPointCreateResourceID(accountID, aws.StringValue(v.Name)))
+			d.SetId(multiRegionAccessPointCreateResourceID(accountID, aws.ToString(v.Name)))
 
 			sweepResources = append(sweepResources, sweep.NewSweepResource(r, d, client))
 		}
-
-		return !lastPage
-	})
-
-	if sweep.SkipSweepError(err) {
-		log.Printf("[WARN] Skipping S3 Multi-Region Access Point sweep for %s: %s", region, err)
-		return nil
-	}
-
-	if err != nil {
-		return fmt.Errorf("error listing S3 Multi-Region Access Points (%s): %w", region, err)
 	}
 
 	err = sweep.SweepOrchestrator(ctx, sweepResources)
@@ -152,38 +294,35 @@ func sweepObjectLambdaAccessPoints(region string) error {
 	ctx := sweep.Context(region)
 	client, err := sweep.SharedRegionalSweepClient(ctx, region)
 	if err != nil {
-		return fmt.Errorf("error getting client: %s", err)
+		return fmt.Errorf("getting client: %w", err)
 	}
-	conn := client.S3ControlConn(ctx)
-	accountID := client.AccountID
+	conn := client.S3ControlClient(ctx)
+	accountID := client.AccountID(ctx)
 	input := &s3control.ListAccessPointsForObjectLambdaInput{
 		AccountId: aws.String(accountID),
 	}
 	sweepResources := make([]sweep.Sweepable, 0)
 
-	conn.ListAccessPointsForObjectLambdaPagesWithContext(ctx, input, func(page *s3control.ListAccessPointsForObjectLambdaOutput, lastPage bool) bool {
-		if page == nil {
-			return !lastPage
+	pages := s3control.NewListAccessPointsForObjectLambdaPaginator(conn, input)
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+
+		if awsv2.SkipSweepError(err) {
+			log.Printf("[WARN] Skipping S3 Object Lambda Access Point sweep for %s: %s", region, err)
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("error listing S3 Object Lambda Access Points (%s): %w", region, err)
 		}
 
 		for _, v := range page.ObjectLambdaAccessPointList {
 			r := resourceObjectLambdaAccessPoint()
 			d := r.Data(nil)
-			d.SetId(ObjectLambdaAccessPointCreateResourceID(accountID, aws.StringValue(v.Name)))
+			d.SetId(ObjectLambdaAccessPointCreateResourceID(accountID, aws.ToString(v.Name)))
 
 			sweepResources = append(sweepResources, sweep.NewSweepResource(r, d, client))
 		}
-
-		return !lastPage
-	})
-
-	if sweep.SkipSweepError(err) {
-		log.Printf("[WARN] Skipping S3 Object Lambda Access Point sweep for %s: %s", region, err)
-		return nil
-	}
-
-	if err != nil {
-		return fmt.Errorf("error listing S3 Object Lambda Access Points (%s): %w", region, err)
 	}
 
 	err = sweep.SweepOrchestrator(ctx, sweepResources)
@@ -195,26 +334,39 @@ func sweepObjectLambdaAccessPoints(region string) error {
 	return nil
 }
 
-func sweepStorageLensConfigurations(region string) error {
-	ctx := sweep.Context(region)
-	client, err := sweep.SharedRegionalSweepClient(ctx, region)
-	if err != nil {
-		return fmt.Errorf("error getting client: %s", err)
+func sweepStorageLensConfigurations(ctx context.Context, client *conns.AWSClient) ([]sweep.Sweepable, error) {
+	if region := client.Region(ctx); region == endpoints.UsGovEast1RegionID || region == endpoints.UsGovWest1RegionID {
+		tflog.Warn(ctx, "Skipping sweeper", map[string]any{
+			"skip_reason": "Unsupported region",
+		})
+		return nil, nil
 	}
-	conn := client.S3ControlConn(ctx)
-	accountID := client.AccountID
-	input := &s3control.ListStorageLensConfigurationsInput{
+
+	conn := client.S3ControlClient(ctx)
+	accountID := client.AccountID(ctx)
+	input := s3control.ListStorageLensConfigurationsInput{
 		AccountId: aws.String(accountID),
 	}
-	sweepResources := make([]sweep.Sweepable, 0)
+	var sweepResources []sweep.Sweepable
 
-	conn.ListStorageLensConfigurationsPagesWithContext(ctx, input, func(page *s3control.ListStorageLensConfigurationsOutput, lastPage bool) bool {
-		if page == nil {
-			return !lastPage
+	pages := s3control.NewListStorageLensConfigurationsPaginator(conn, &input)
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+
+		// The S3 Control API returns AccessDenied in regions that cannot be a Storage Lens home region
+		if tfawserr.ErrMessageContains(err, "AccessDenied", "Region is not supported as home region") {
+			tflog.Warn(ctx, "Skipping sweeper", map[string]any{
+				"skip_reason": "Unsupported region",
+				"error":       err.Error(),
+			})
+			return sweepResources, nil
+		}
+		if err != nil {
+			return nil, err
 		}
 
 		for _, v := range page.StorageLensConfigurationList {
-			configID := aws.StringValue(v.Id)
+			configID := aws.ToString(v.Id)
 
 			if configID == "default-account-dashboard" {
 				continue
@@ -222,28 +374,11 @@ func sweepStorageLensConfigurations(region string) error {
 
 			r := resourceStorageLensConfiguration()
 			d := r.Data(nil)
-			d.SetId(StorageLensConfigurationCreateResourceID(accountID, configID))
+			d.SetId(storageLensConfigurationCreateResourceID(accountID, configID))
 
 			sweepResources = append(sweepResources, sweep.NewSweepResource(r, d, client))
 		}
-
-		return !lastPage
-	})
-
-	if sweep.SkipSweepError(err) {
-		log.Printf("[WARN] Skipping S3 Storage Lens Configuration sweep for %s: %s", region, err)
-		return nil
 	}
 
-	if err != nil {
-		return fmt.Errorf("error listing S3 Storage Lens Configurations (%s): %w", region, err)
-	}
-
-	err = sweep.SweepOrchestrator(ctx, sweepResources)
-
-	if err != nil {
-		return fmt.Errorf("error sweeping S3 Storage Lens Configurations (%s): %w", region, err)
-	}
-
-	return nil
+	return sweepResources, nil
 }

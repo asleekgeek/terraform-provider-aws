@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package redshift
@@ -27,6 +27,13 @@ const (
 	clusterSnapshotStatusAvailable = "available"
 	clusterSnapshotStatusCreating  = "creating"
 	clusterSnapshotStatusDeleted   = "deleted"
+)
+
+const (
+	clusterRestoreStatusStarting  = "starting"
+	clusterRestoreStatusRestoring = "restoring"
+	clusterRestoreStatusCompleted = "completed"
+	clusterRestoreStatusFailed    = "failed"
 )
 
 const (

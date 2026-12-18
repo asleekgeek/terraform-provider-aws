@@ -1,167 +1,172 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package logs
 
 import (
 	"context"
 	"fmt"
+	"iter"
 	"log"
 	"strings"
 
-	"github.com/YakDriver/regexache"
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/cloudwatchlogs"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
+	tfslices "github.com/hashicorp/terraform-provider-aws/internal/slices"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	inttypes "github.com/hashicorp/terraform-provider-aws/internal/types"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-// @SDKResource("aws_cloudwatch_log_stream")
+// @SDKResource("aws_cloudwatch_log_stream", name="Stream")
+// @IdentityAttribute("log_group_name")
+// @IdentityAttribute("name")
+// @ImportIDHandler("streamImportID")
+// @Testing(preIdentityVersion="v6.51.0")
+// @Testing(existsType="github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types;awstypes;awstypes.LogStream")
+// @Testing(importStateIdFunc=testAccStreamImportStateIDFunc)
+// @Testing(importStateIdAttribute="name")
 func resourceStream() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceStreamCreate,
 		ReadWithoutTimeout:   resourceStreamRead,
 		DeleteWithoutTimeout: resourceStreamDelete,
 
-		Importer: &schema.ResourceImporter{
-			State: resourceStreamImport,
-		},
-
-		Schema: map[string]*schema.Schema{
-			"arn": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"log_group_name": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-			"name": {
-				Type:         schema.TypeString,
-				Required:     true,
-				ForceNew:     true,
-				ValidateFunc: validStreamName,
-			},
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrARN: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				names.AttrLogGroupName: {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+				names.AttrName: {
+					Type:         schema.TypeString,
+					Required:     true,
+					ForceNew:     true,
+					ValidateFunc: validLogStreamName,
+				},
+			}
 		},
 	}
 }
 
-func resourceStreamCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).LogsConn(ctx)
+func resourceStreamCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).LogsClient(ctx)
 
-	name := d.Get("name").(string)
-	input := &cloudwatchlogs.CreateLogStreamInput{
-		LogGroupName:  aws.String(d.Get("log_group_name").(string)),
+	name := d.Get(names.AttrName).(string)
+	input := cloudwatchlogs.CreateLogStreamInput{
+		LogGroupName:  aws.String(d.Get(names.AttrLogGroupName).(string)),
 		LogStreamName: aws.String(name),
 	}
 
-	_, err := conn.CreateLogStreamWithContext(ctx, input)
+	_, err := conn.CreateLogStream(ctx, &input)
 
 	if err != nil {
-		return diag.Errorf("creating CloudWatch Logs Log Stream (%s): %s", name, err)
+		return sdkdiag.AppendErrorf(diags, "creating CloudWatch Logs Log Stream (%s): %s", name, err)
 	}
 
 	d.SetId(name)
 
-	_, err = tfresource.RetryWhenNotFound(ctx, propagationTimeout, func() (interface{}, error) {
-		return FindLogStreamByTwoPartKey(ctx, conn, d.Get("log_group_name").(string), d.Id())
+	_, err = tfresource.RetryWhenNotFound(ctx, propagationTimeout, func(ctx context.Context) (any, error) {
+		return findLogStreamByTwoPartKey(ctx, conn, d.Get(names.AttrLogGroupName).(string), d.Id())
 	})
 
 	if err != nil {
-		return diag.Errorf("waiting for CloudWatch Logs Log Stream (%s) create: %s", d.Id(), err)
+		return sdkdiag.AppendErrorf(diags, "waiting for CloudWatch Logs Log Stream (%s) create: %s", d.Id(), err)
 	}
 
-	return resourceStreamRead(ctx, d, meta)
+	return append(diags, resourceStreamRead(ctx, d, meta)...)
 }
 
-func resourceStreamRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).LogsConn(ctx)
+func resourceStreamRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).LogsClient(ctx)
 
-	ls, err := FindLogStreamByTwoPartKey(ctx, conn, d.Get("log_group_name").(string), d.Id())
+	ls, err := findLogStreamByTwoPartKey(ctx, conn, d.Get(names.AttrLogGroupName).(string), d.Id())
 
-	if !d.IsNewResource() && tfresource.NotFound(err) {
+	if !d.IsNewResource() && retry.NotFound(err) {
 		log.Printf("[WARN] CloudWatch Logs Log Stream (%s) not found, removing from state", d.Id())
 		d.SetId("")
-		return nil
+		return diags
 	}
 
 	if err != nil {
-		return diag.Errorf("reading CloudWatch Logs Log Stream (%s): %s", d.Id(), err)
+		return sdkdiag.AppendErrorf(diags, "reading CloudWatch Logs Log Stream (%s): %s", d.Id(), err)
 	}
 
-	d.Set("arn", ls.Arn)
-	d.Set("name", ls.LogStreamName)
+	resourceStreamFlatten(ctx, d, *ls)
 
-	return nil
+	return diags
 }
 
-func resourceStreamDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).LogsConn(ctx)
+func resourceStreamDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).LogsClient(ctx)
 
 	log.Printf("[INFO] Deleting CloudWatch Logs Log Stream: %s", d.Id())
-	_, err := conn.DeleteLogStreamWithContext(ctx, &cloudwatchlogs.DeleteLogStreamInput{
-		LogGroupName:  aws.String(d.Get("log_group_name").(string)),
+	input := cloudwatchlogs.DeleteLogStreamInput{
+		LogGroupName:  aws.String(d.Get(names.AttrLogGroupName).(string)),
 		LogStreamName: aws.String(d.Id()),
-	})
+	}
+	_, err := conn.DeleteLogStream(ctx, &input)
 
-	if tfawserr.ErrCodeEquals(err, cloudwatchlogs.ErrCodeResourceNotFoundException) {
-		return nil
+	if errs.IsA[*awstypes.ResourceNotFoundException](err) {
+		return diags
 	}
 
 	if err != nil {
-		return diag.Errorf("deleting CloudWatch Logs Log Stream (%s): %s", d.Id(), err)
+		return sdkdiag.AppendErrorf(diags, "deleting CloudWatch Logs Log Stream (%s): %s", d.Id(), err)
 	}
 
-	return nil
+	return diags
 }
 
-func resourceStreamImport(d *schema.ResourceData, meta interface{}) ([]*schema.ResourceData, error) {
-	parts := strings.Split(d.Id(), ":")
-	if len(parts) != 2 {
-		return []*schema.ResourceData{}, fmt.Errorf("wrong format of import ID (%s), use: 'log-group-name:log-stream-name'", d.Id())
-	}
-
-	logGroupName := parts[0]
-	logStreamName := parts[1]
-
-	d.SetId(logStreamName)
-	d.Set("log_group_name", logGroupName)
-
-	return []*schema.ResourceData{d}, nil
+func resourceStreamFlatten(_ context.Context, d *schema.ResourceData, ls awstypes.LogStream) {
+	d.Set(names.AttrARN, ls.Arn)
+	d.Set(names.AttrName, ls.LogStreamName)
 }
 
-func FindLogStreamByTwoPartKey(ctx context.Context, conn *cloudwatchlogs.CloudWatchLogs, logGroupName, name string) (*cloudwatchlogs.LogStream, error) { // nosemgrep:ci.logs-in-func-name
-	input := &cloudwatchlogs.DescribeLogStreamsInput{
+func findLogStreamByTwoPartKey(ctx context.Context, conn *cloudwatchlogs.Client, logGroupName, name string) (*awstypes.LogStream, error) { // nosemgrep:ci.logs-in-func-name
+	input := cloudwatchlogs.DescribeLogStreamsInput{
 		LogGroupName:        aws.String(logGroupName),
 		LogStreamNamePrefix: aws.String(name),
 	}
-	var output *cloudwatchlogs.LogStream
 
-	err := conn.DescribeLogStreamsPagesWithContext(ctx, input, func(page *cloudwatchlogs.DescribeLogStreamsOutput, lastPage bool) bool {
-		if page == nil {
-			return !lastPage
-		}
+	return findLogStream(ctx, conn, &input, tfslices.WithFilter(func(v awstypes.LogStream) bool {
+		return aws.ToString(v.LogStreamName) == name
+	}), tfslices.WithReturnFirstMatch[awstypes.LogStream]())
+}
 
-		for _, v := range page.LogStreams {
-			if aws.StringValue(v.LogStreamName) == name {
-				output = v
+func findLogStream(ctx context.Context, conn *cloudwatchlogs.Client, input *cloudwatchlogs.DescribeLogStreamsInput, optFns ...tfslices.FinderOptionsFunc[awstypes.LogStream]) (*awstypes.LogStream, error) { // nosemgrep:ci.logs-in-func-name
+	output, err := findLogStreams(ctx, conn, input, optFns...)
 
-				return false
-			}
-		}
+	if err != nil {
+		return nil, err
+	}
 
-		return !lastPage
-	})
+	return tfresource.AssertSingleValueResult(output)
+}
 
-	if tfawserr.ErrCodeEquals(err, cloudwatchlogs.ErrCodeResourceNotFoundException) {
+func findLogStreams(ctx context.Context, conn *cloudwatchlogs.Client, input *cloudwatchlogs.DescribeLogStreamsInput, optFns ...tfslices.FinderOptionsFunc[awstypes.LogStream]) ([]awstypes.LogStream, error) { // nosemgrep:ci.logs-in-func-name
+	output, err := tfslices.CollectAndConcatWithError(listLogStreamPages(ctx, conn, input), optFns...)
+
+	if errs.IsA[*awstypes.ResourceNotFoundException](err) {
 		return nil, &retry.NotFoundError{
-			LastError:   err,
-			LastRequest: input,
+			LastError: err,
 		}
 	}
 
@@ -169,23 +174,58 @@ func FindLogStreamByTwoPartKey(ctx context.Context, conn *cloudwatchlogs.CloudWa
 		return nil, err
 	}
 
-	if output == nil {
-		return nil, tfresource.NewEmptyResultError(input)
-	}
-
 	return output, nil
 }
 
-func validStreamName(v interface{}, k string) (ws []string, errors []error) {
-	value := v.(string)
-	if regexache.MustCompile(`:`).MatchString(value) {
-		errors = append(errors, fmt.Errorf(
-			"colons not allowed in %q:", k))
+func listLogStreamPages(ctx context.Context, conn *cloudwatchlogs.Client, input *cloudwatchlogs.DescribeLogStreamsInput, optFns ...func(*cloudwatchlogs.Options)) iter.Seq2[[]awstypes.LogStream, error] { // nosemgrep:ci.logs-in-func-name
+	return func(yield func([]awstypes.LogStream, error) bool) {
+		pages := cloudwatchlogs.NewDescribeLogStreamsPaginator(conn, input)
+		for pages.HasMorePages() {
+			page, err := pages.NextPage(ctx, optFns...)
+			if err != nil {
+				yield(nil, fmt.Errorf("listing CloudWatch Logs Log Streams: %w", err))
+				return
+			}
+
+			if !yield(page.LogStreams, nil) {
+				return
+			}
+		}
 	}
-	if len(value) < 1 || len(value) > 512 {
-		errors = append(errors, fmt.Errorf(
-			"%q must be between 1 and 512 characters: %q", k, value))
+}
+
+const streamImportIDSeparator = ":"
+
+func streamParseImportID(id string) (string, string, error) {
+	parts := strings.Split(id, streamImportIDSeparator)
+
+	if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+		return parts[0], parts[1], nil
 	}
 
-	return
+	return "", "", fmt.Errorf("unexpected format for ID (%[1]s), expected <log-group-name>%[2]s<log-stream-name>", id, streamImportIDSeparator)
+}
+
+var (
+	_ inttypes.SDKv2ImportID = streamImportID{}
+)
+
+type streamImportID struct{}
+
+func (streamImportID) Parse(id string) (string, map[string]any, error) {
+	logGroupName, logStreamName, err := streamParseImportID(id)
+	if err != nil {
+		return "", nil, err
+	}
+
+	result := map[string]any{
+		names.AttrLogGroupName: logGroupName,
+		names.AttrName:         logStreamName,
+	}
+
+	return logStreamName, result, nil
+}
+
+func (streamImportID) Create(d *schema.ResourceData) string {
+	return d.Get(names.AttrName).(string)
 }

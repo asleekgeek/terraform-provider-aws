@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package autoscaling_test
@@ -8,32 +8,32 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/service/autoscaling"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tfautoscaling "github.com/hashicorp/terraform-provider-aws/internal/service/autoscaling"
 	tftags "github.com/hashicorp/terraform-provider-aws/internal/tags"
-	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccAutoScalingGroupTag_basic(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_autoscaling_group_tag.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, autoscaling.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.AutoScalingServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckGroupTagDestroy(ctx),
+		CheckDestroy:             testAccCheckGroupTagDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccGroupTagConfig_basic("key1", "value1"),
+				Config: testAccGroupTagConfig_basic(acctest.CtKey1, acctest.CtValue1),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckGroupTagExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "tag.0.key", "key1"),
-					resource.TestCheckResourceAttr(resourceName, "tag.0.value", "value1"),
+					testAccCheckGroupTagExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, "tag.0.key", acctest.CtKey1),
+					resource.TestCheckResourceAttr(resourceName, "tag.0.value", acctest.CtValue1),
 				),
 			},
 			{
@@ -49,19 +49,27 @@ func TestAccAutoScalingGroupTag_disappears(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_autoscaling_group_tag.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, autoscaling.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.AutoScalingServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckGroupTagDestroy(ctx),
+		CheckDestroy:             testAccCheckGroupTagDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccGroupTagConfig_basic("key1", "value1"),
+				Config: testAccGroupTagConfig_basic(acctest.CtKey1, acctest.CtValue1),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckGroupTagExists(ctx, resourceName),
-					acctest.CheckResourceDisappears(ctx, acctest.Provider, tfautoscaling.ResourceGroupTag(), resourceName),
+					testAccCheckGroupTagExists(ctx, t, resourceName),
+					acctest.CheckSDKResourceDisappears(ctx, t, tfautoscaling.ResourceGroupTag(), resourceName),
 				),
 				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
 			},
 		},
 	})
@@ -71,18 +79,18 @@ func TestAccAutoScalingGroupTag_value(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_autoscaling_group_tag.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, autoscaling.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.AutoScalingServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckGroupTagDestroy(ctx),
+		CheckDestroy:             testAccCheckGroupTagDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccGroupTagConfig_basic("key1", "value1"),
+				Config: testAccGroupTagConfig_basic(acctest.CtKey1, acctest.CtValue1),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckGroupTagExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "tag.0.key", "key1"),
-					resource.TestCheckResourceAttr(resourceName, "tag.0.value", "value1"),
+					testAccCheckGroupTagExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, "tag.0.key", acctest.CtKey1),
+					resource.TestCheckResourceAttr(resourceName, "tag.0.value", acctest.CtValue1),
 				),
 			},
 			{
@@ -91,20 +99,20 @@ func TestAccAutoScalingGroupTag_value(t *testing.T) {
 				ImportStateVerify: true,
 			},
 			{
-				Config: testAccGroupTagConfig_basic("key1", "value1updated"),
+				Config: testAccGroupTagConfig_basic(acctest.CtKey1, acctest.CtValue1Updated),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckGroupTagExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "tag.0.key", "key1"),
-					resource.TestCheckResourceAttr(resourceName, "tag.0.value", "value1updated"),
+					testAccCheckGroupTagExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, "tag.0.key", acctest.CtKey1),
+					resource.TestCheckResourceAttr(resourceName, "tag.0.value", acctest.CtValue1Updated),
 				),
 			},
 		},
 	})
 }
 
-func testAccCheckGroupTagDestroy(ctx context.Context) resource.TestCheckFunc {
+func testAccCheckGroupTagDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		conn := acctest.Provider.Meta().(*conns.AWSClient).AutoScalingConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).AutoScalingClient(ctx)
 
 		for _, rs := range s.RootModule().Resources {
 			if rs.Type != "aws_autoscaling_group_tag" {
@@ -117,9 +125,9 @@ func testAccCheckGroupTagDestroy(ctx context.Context) resource.TestCheckFunc {
 				return err
 			}
 
-			_, err = tfautoscaling.GetTag(ctx, conn, identifier, tfautoscaling.TagResourceTypeGroup, key)
+			_, err = tfautoscaling.FindTag(ctx, conn, identifier, tfautoscaling.TagResourceTypeGroup, key)
 
-			if tfresource.NotFound(err) {
+			if retry.NotFound(err) {
 				continue
 			}
 
@@ -134,15 +142,11 @@ func testAccCheckGroupTagDestroy(ctx context.Context) resource.TestCheckFunc {
 	}
 }
 
-func testAccCheckGroupTagExists(ctx context.Context, n string) resource.TestCheckFunc {
+func testAccCheckGroupTagExists(ctx context.Context, t *testing.T, n string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		rs, ok := s.RootModule().Resources[n]
 		if !ok {
 			return fmt.Errorf("not found: %s", n)
-		}
-
-		if rs.Primary.ID == "" {
-			return fmt.Errorf("%s: missing resource ID", n)
 		}
 
 		identifier, key, err := tftags.GetResourceID(rs.Primary.ID)
@@ -151,9 +155,9 @@ func testAccCheckGroupTagExists(ctx context.Context, n string) resource.TestChec
 			return err
 		}
 
-		conn := acctest.Provider.Meta().(*conns.AWSClient).AutoScalingConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).AutoScalingClient(ctx)
 
-		_, err = tfautoscaling.GetTag(ctx, conn, identifier, tfautoscaling.TagResourceTypeGroup, key)
+		_, err = tfautoscaling.FindTag(ctx, conn, identifier, tfautoscaling.TagResourceTypeGroup, key)
 
 		return err
 	}
@@ -162,11 +166,11 @@ func testAccCheckGroupTagExists(ctx context.Context, n string) resource.TestChec
 func testAccGroupTagConfig_basic(key string, value string) string {
 	return acctest.ConfigCompose(
 		acctest.ConfigAvailableAZsNoOptInDefaultExclude(),
-		acctest.ConfigLatestAmazonLinuxHVMEBSAMI(),
+		acctest.ConfigLatestAmazonLinux2HVMEBSX8664AMI(),
 		fmt.Sprintf(`
 resource "aws_launch_template" "test" {
   name_prefix   = "terraform-test-"
-  image_id      = data.aws_ami.amzn-ami-minimal-hvm-ebs.id
+  image_id      = data.aws_ami.amzn2-ami-minimal-hvm-ebs-x86_64.id
   instance_type = "t2.nano"
 }
 

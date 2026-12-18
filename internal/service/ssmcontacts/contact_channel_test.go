@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package ssmcontacts_test
@@ -13,46 +13,46 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ssmcontacts"
 	"github.com/aws/aws-sdk-go-v2/service/ssmcontacts/types"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	"github.com/hashicorp/terraform-provider-aws/internal/create"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
 	tfssmcontacts "github.com/hashicorp/terraform-provider-aws/internal/service/ssmcontacts"
 	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-func testContactChannel_basic(t *testing.T) {
+func testAccContactChannel_basic(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	contactResourceName := "aws_ssmcontacts_contact.test"
 	channelResourceName := "aws_ssmcontacts_contact_channel.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			testAccContactPreCheck(ctx, t)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMContactsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMContactsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckContactChannelDestroy(ctx),
+		CheckDestroy:             testAccCheckContactChannelDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccContactChannelConfig_basic(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckContactExists(ctx, contactResourceName),
-					testAccCheckContactChannelExists(ctx, channelResourceName),
+					testAccCheckContactExists(ctx, t, contactResourceName),
+					testAccCheckContactChannelExists(ctx, t, channelResourceName),
 					resource.TestCheckResourceAttr(channelResourceName, "activation_status", "NOT_ACTIVATED"),
 					resource.TestCheckResourceAttr(channelResourceName, "delivery_address.0.simple_address", acctest.DefaultEmailAddress),
-					resource.TestCheckResourceAttr(channelResourceName, "name", rName),
-					resource.TestCheckResourceAttr(channelResourceName, "type", "EMAIL"),
-					resource.TestCheckResourceAttrPair(channelResourceName, "contact_id", contactResourceName, "arn"),
-					acctest.MatchResourceAttrRegionalARN(channelResourceName, "arn", "ssm-contacts", regexache.MustCompile("contact-channel/test-contact-for-"+rName+"/.")),
+					resource.TestCheckResourceAttr(channelResourceName, names.AttrName, rName),
+					resource.TestCheckResourceAttr(channelResourceName, names.AttrType, "EMAIL"),
+					resource.TestCheckResourceAttrPair(channelResourceName, "contact_id", contactResourceName, names.AttrARN),
+					acctest.MatchResourceAttrRegionalARN(ctx, channelResourceName, names.AttrARN, "ssm-contacts", regexache.MustCompile("contact-channel/test-contact-for-"+rName+"/.")),
 				),
 			},
 			{
@@ -65,69 +65,77 @@ func testContactChannel_basic(t *testing.T) {
 				// because CheckDestroy will run after the replication set has been destroyed and destroying
 				// the replication set will destroy all other resources.
 				Config: testAccContactChannelConfig_none(),
-				Check:  testAccCheckContactChannelDestroy(ctx),
+				Check:  testAccCheckContactChannelDestroy(ctx, t),
 			},
 		},
 	})
 }
 
-func testContactChannel_disappears(t *testing.T) {
+func testAccContactChannel_disappears(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	channelResourceName := "aws_ssmcontacts_contact_channel.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			testAccContactPreCheck(ctx, t)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMContactsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMContactsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckContactChannelDestroy(ctx),
+		CheckDestroy:             testAccCheckContactChannelDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccContactChannelConfig_basic(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckContactChannelExists(ctx, channelResourceName),
-					acctest.CheckResourceDisappears(ctx, acctest.Provider, tfssmcontacts.ResourceContactChannel(), channelResourceName),
+					testAccCheckContactChannelExists(ctx, t, channelResourceName),
+					acctest.CheckSDKResourceDisappears(ctx, t, tfssmcontacts.ResourceContactChannel(), channelResourceName),
 				),
 				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(channelResourceName, plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(channelResourceName, plancheck.ResourceActionCreate),
+					},
+				},
 			},
 		},
 	})
 }
 
-func testContactChannel_contactID(t *testing.T) {
+func testAccContactChannel_contactID(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	testContactOneResourceName := "aws_ssmcontacts_contact.test_contact_one"
 	testContactTwoResourceName := "aws_ssmcontacts_contact.test_contact_two"
 	channelResourceName := "aws_ssmcontacts_contact_channel.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			testAccContactPreCheck(ctx, t)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMContactsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMContactsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckContactChannelDestroy(ctx),
+		CheckDestroy:             testAccCheckContactChannelDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccContactChannelConfig_withTwoContacts(rName, testContactOneResourceName+".arn"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckContactExists(ctx, testContactOneResourceName),
-					testAccCheckContactExists(ctx, testContactTwoResourceName),
-					testAccCheckContactChannelExists(ctx, channelResourceName),
-					resource.TestCheckResourceAttrPair(channelResourceName, "contact_id", testContactOneResourceName, "arn"),
+					testAccCheckContactExists(ctx, t, testContactOneResourceName),
+					testAccCheckContactExists(ctx, t, testContactTwoResourceName),
+					testAccCheckContactChannelExists(ctx, t, channelResourceName),
+					resource.TestCheckResourceAttrPair(channelResourceName, "contact_id", testContactOneResourceName, names.AttrARN),
 				),
 			},
 			{
@@ -138,10 +146,10 @@ func testContactChannel_contactID(t *testing.T) {
 			{
 				Config: testAccContactChannelConfig_withTwoContacts(rName, testContactTwoResourceName+".arn"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckContactExists(ctx, testContactOneResourceName),
-					testAccCheckContactExists(ctx, testContactTwoResourceName),
-					testAccCheckContactChannelExists(ctx, channelResourceName),
-					resource.TestCheckResourceAttrPair(channelResourceName, "contact_id", testContactTwoResourceName, "arn"),
+					testAccCheckContactExists(ctx, t, testContactOneResourceName),
+					testAccCheckContactExists(ctx, t, testContactTwoResourceName),
+					testAccCheckContactChannelExists(ctx, t, channelResourceName),
+					resource.TestCheckResourceAttrPair(channelResourceName, "contact_id", testContactTwoResourceName, names.AttrARN),
 				),
 			},
 			{
@@ -153,36 +161,36 @@ func testContactChannel_contactID(t *testing.T) {
 	})
 }
 
-func testContactChannel_deliveryAddress(t *testing.T) {
+func testAccContactChannel_deliveryAddress(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	domain := acctest.RandomDomainName()
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	domain := acctest.RandomDomainName(t)
 	address1 := acctest.RandomEmailAddress(domain)
 	address2 := acctest.RandomEmailAddress(domain)
 	contactResourceName := "aws_ssmcontacts_contact.test"
 	channelResourceName := "aws_ssmcontacts_contact_channel.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			testAccContactPreCheck(ctx, t)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMContactsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMContactsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckContactChannelDestroy(ctx),
+		CheckDestroy:             testAccCheckContactChannelDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccContactChannelConfig(rName, rName, "EMAIL", address1),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckContactExists(ctx, contactResourceName),
-					testAccCheckContactChannelExists(ctx, channelResourceName),
+					testAccCheckContactExists(ctx, t, contactResourceName),
+					testAccCheckContactChannelExists(ctx, t, channelResourceName),
 					resource.TestCheckResourceAttr(channelResourceName, "activation_status", "NOT_ACTIVATED"),
 					resource.TestCheckResourceAttr(channelResourceName, "delivery_address.0.simple_address", address1),
-					resource.TestCheckResourceAttr(channelResourceName, "type", "EMAIL"),
+					resource.TestCheckResourceAttr(channelResourceName, names.AttrType, "EMAIL"),
 				),
 			},
 			{
@@ -193,11 +201,11 @@ func testContactChannel_deliveryAddress(t *testing.T) {
 			{
 				Config: testAccContactChannelConfig(rName, rName, "EMAIL", address2),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckContactExists(ctx, contactResourceName),
-					testAccCheckContactChannelExists(ctx, channelResourceName),
+					testAccCheckContactExists(ctx, t, contactResourceName),
+					testAccCheckContactChannelExists(ctx, t, channelResourceName),
 					resource.TestCheckResourceAttr(channelResourceName, "activation_status", "NOT_ACTIVATED"),
 					resource.TestCheckResourceAttr(channelResourceName, "delivery_address.0.simple_address", address2),
-					resource.TestCheckResourceAttr(channelResourceName, "type", "EMAIL"),
+					resource.TestCheckResourceAttr(channelResourceName, names.AttrType, "EMAIL"),
 				),
 			},
 			{
@@ -209,32 +217,32 @@ func testContactChannel_deliveryAddress(t *testing.T) {
 	})
 }
 
-func testContactChannel_name(t *testing.T) {
+func testAccContactChannel_name(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	rName1 := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix + "1")
-	rName2 := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix + "2")
+	rName1 := acctest.RandomWithPrefix(t, acctest.ResourcePrefix+"1")
+	rName2 := acctest.RandomWithPrefix(t, acctest.ResourcePrefix+"2")
 	contactResourceName := "aws_ssmcontacts_contact.test"
 	channelResourceName := "aws_ssmcontacts_contact_channel.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			testAccContactPreCheck(ctx, t)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMContactsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMContactsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckContactChannelDestroy(ctx),
+		CheckDestroy:             testAccCheckContactChannelDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccContactChannelConfig(rName1, "update-name-test", "EMAIL", acctest.DefaultEmailAddress),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckContactExists(ctx, contactResourceName),
-					testAccCheckContactChannelExists(ctx, channelResourceName),
-					resource.TestCheckResourceAttr(channelResourceName, "name", rName1),
+					testAccCheckContactExists(ctx, t, contactResourceName),
+					testAccCheckContactChannelExists(ctx, t, channelResourceName),
+					resource.TestCheckResourceAttr(channelResourceName, names.AttrName, rName1),
 				),
 			},
 			{
@@ -245,9 +253,9 @@ func testContactChannel_name(t *testing.T) {
 			{
 				Config: testAccContactChannelConfig(rName2, "update-name-test", "EMAIL", acctest.DefaultEmailAddress),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckContactExists(ctx, contactResourceName),
-					testAccCheckContactChannelExists(ctx, channelResourceName),
-					resource.TestCheckResourceAttr(channelResourceName, "name", rName2),
+					testAccCheckContactExists(ctx, t, contactResourceName),
+					testAccCheckContactChannelExists(ctx, t, channelResourceName),
+					resource.TestCheckResourceAttr(channelResourceName, names.AttrName, rName2),
 				),
 			},
 			{
@@ -259,33 +267,33 @@ func testContactChannel_name(t *testing.T) {
 	})
 }
 
-func testContactChannel_type(t *testing.T) {
+func testAccContactChannel_type(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long-running test in short mode")
 	}
 
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	contactResourceName := "aws_ssmcontacts_contact.test"
 	channelResourceName := "aws_ssmcontacts_contact_channel.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
 			testAccContactPreCheck(ctx, t)
 		},
-		ErrorCheck:               acctest.ErrorCheck(t, names.SSMContactsEndpointID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMContactsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckContactChannelDestroy(ctx),
+		CheckDestroy:             testAccCheckContactChannelDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccContactChannelConfig_defaultEmail(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckContactExists(ctx, contactResourceName),
-					testAccCheckContactChannelExists(ctx, channelResourceName),
+					testAccCheckContactExists(ctx, t, contactResourceName),
+					testAccCheckContactChannelExists(ctx, t, channelResourceName),
 					resource.TestCheckResourceAttr(channelResourceName, "activation_status", "NOT_ACTIVATED"),
 					resource.TestCheckResourceAttr(channelResourceName, "delivery_address.0.simple_address", acctest.DefaultEmailAddress),
-					resource.TestCheckResourceAttr(channelResourceName, "type", "EMAIL"),
+					resource.TestCheckResourceAttr(channelResourceName, names.AttrType, "EMAIL"),
 				),
 			},
 			{
@@ -296,11 +304,11 @@ func testContactChannel_type(t *testing.T) {
 			{
 				Config: testAccContactChannelConfig_defaultSMS(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckContactExists(ctx, contactResourceName),
-					testAccCheckContactChannelExists(ctx, channelResourceName),
+					testAccCheckContactExists(ctx, t, contactResourceName),
+					testAccCheckContactChannelExists(ctx, t, channelResourceName),
 					resource.TestCheckResourceAttr(channelResourceName, "activation_status", "NOT_ACTIVATED"),
 					resource.TestCheckResourceAttr(channelResourceName, "delivery_address.0.simple_address", "+12065550100"),
-					resource.TestCheckResourceAttr(channelResourceName, "type", "SMS"),
+					resource.TestCheckResourceAttr(channelResourceName, names.AttrType, "SMS"),
 				),
 			},
 			{
@@ -311,11 +319,11 @@ func testContactChannel_type(t *testing.T) {
 			{
 				Config: testAccContactChannelConfig_defaultVoice(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckContactExists(ctx, contactResourceName),
-					testAccCheckContactChannelExists(ctx, channelResourceName),
+					testAccCheckContactExists(ctx, t, contactResourceName),
+					testAccCheckContactChannelExists(ctx, t, channelResourceName),
 					resource.TestCheckResourceAttr(channelResourceName, "activation_status", "NOT_ACTIVATED"),
 					resource.TestCheckResourceAttr(channelResourceName, "delivery_address.0.simple_address", "+12065550199"),
-					resource.TestCheckResourceAttr(channelResourceName, "type", "VOICE"),
+					resource.TestCheckResourceAttr(channelResourceName, names.AttrType, "VOICE"),
 				),
 			},
 			{
@@ -327,9 +335,9 @@ func testContactChannel_type(t *testing.T) {
 	})
 }
 
-func testAccCheckContactChannelDestroy(ctx context.Context) resource.TestCheckFunc {
+func testAccCheckContactChannelDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		conn := acctest.Provider.Meta().(*conns.AWSClient).SSMContactsClient(ctx)
+		conn := acctest.ProviderMeta(ctx, t).SSMContactsClient(ctx)
 
 		for _, rs := range s.RootModule().Resources {
 			if rs.Type != "aws_ssmcontacts_contact_channel" {
@@ -343,13 +351,7 @@ func testAccCheckContactChannelDestroy(ctx context.Context) resource.TestCheckFu
 
 			if err != nil {
 				// Getting resources may return validation exception when the replication set has been destroyed
-				var ve *types.ValidationException
-				if errors.As(err, &ve) {
-					continue
-				}
-
-				var nfe *types.ResourceNotFoundException
-				if errors.As(err, &nfe) {
+				if errs.IsA[*types.ValidationException](err) || errs.IsA[*types.ResourceNotFoundException](err) {
 					continue
 				}
 
@@ -363,7 +365,7 @@ func testAccCheckContactChannelDestroy(ctx context.Context) resource.TestCheckFu
 	}
 }
 
-func testAccCheckContactChannelExists(ctx context.Context, name string) resource.TestCheckFunc {
+func testAccCheckContactChannelExists(ctx context.Context, t *testing.T, name string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		rs, ok := s.RootModule().Resources[name]
 		if !ok {
@@ -374,7 +376,7 @@ func testAccCheckContactChannelExists(ctx context.Context, name string) resource
 			return create.Error(names.SSMContacts, create.ErrActionCheckingExistence, tfssmcontacts.ResNameContactChannel, name, errors.New("not set"))
 		}
 
-		conn := acctest.Provider.Meta().(*conns.AWSClient).SSMContactsClient(ctx)
+		conn := acctest.ProviderMeta(ctx, t).SSMContactsClient(ctx)
 		_, err := conn.GetContactChannel(ctx, &ssmcontacts.GetContactChannelInput{
 			ContactChannelId: aws.String(rs.Primary.ID),
 		})

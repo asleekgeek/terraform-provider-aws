@@ -1,92 +1,51 @@
-# Roadmap:  May 2023 - July 2023
+<!-- Copyright IBM Corp. 2014, 2026 -->
+<!-- SPDX-License-Identifier: MPL-2.0 -->
 
-Every few months, the team will highlight areas of focus for our work and upcoming research.
+# Roadmap: October 2026 - December 2026
 
-We select items for inclusion in the roadmap from the Top Community Issues, [Core Services](https://hashicorp.github.io/terraform-provider-aws/core-services/), and internal priorities. Where community sourced contributions exist we will work with the authors to review and merge their work. Where this does not exist or the original contributors are not available we will create the resources and implementation ourselves.
+As we head into Q4, we want to give a clearer view into some of the areas the AWS Provider team will be focused on over the coming months.
 
-Each weekly release will include necessary tasks that lead to the completion of the stated goals as well as community pull requests, enhancements, and features that are not highlighted in the roadmap.
+This roadmap highlights a subset of that work, informed by Top Community Issues, customer feedback and requests, [Core Services](https://hashicorp.github.io/terraform-provider-aws/core-services/), AWS service priorities, and other areas we see as important for the provider. Where community contributions already exist, we will work with contributors to review and move those forward. Where they do not, we will take on the implementation directly.
 
-This roadmap does not describe all the work that will be included within this timeframe, but it does describe our focus. We will include other work as events occur.
+This is not intended to cover everything the team will work on. Weekly releases will continue to include community pull requests, bug fixes, enhancements, new features, and support for AWS service changes outside the areas called out below.
 
-In the period spanning January to April 2023 the AWS Provider added support for the following (among many others):
+From October through December 2026, our areas of focus will include the following:
 
-- AWS VPC Lattice
-- AWS Quicksight
-- AWS Directory Service “Trust”
-- AWS Observability Access Manager
+## New Services / Features
 
-From May - July 2023, we will be prioritizing the following areas of work:
+### AI and Agents
 
-## New Services  
+- **Amazon Bedrock Data Automation**: blueprints and projects ([#41643](https://github.com/hashicorp/terraform-provider-aws/issues/41643))
+- **Amazon Bedrock Enforced Guardrails**: `aws_bedrock_enforced_guardrail_configuration` ([#47408](https://github.com/hashicorp/terraform-provider-aws/pull/47408))
+- **AWS DevOps Agent**: agent spaces and asset management ([#48404](https://github.com/hashicorp/terraform-provider-aws/issues/48404))
+- **Amazon SageMaker AI**: inference components ([#48894](https://github.com/hashicorp/terraform-provider-aws/pull/48894)) and JumpStart private hub coverage
 
-### Amazon OpenSearch Serverless
+### Compute and Content Delivery
 
-Issue: [#28313](https://github.com/hashicorp/terraform-provider-aws/issues/28313)
+- **Amazon EC2 Capacity Manager** ([#45827](https://github.com/hashicorp/terraform-provider-aws/issues/45827))
+- **Amazon CloudFront flat-rate plans** ([#45450](https://github.com/hashicorp/terraform-provider-aws/issues/45450))
 
-[Amazon OpenSearch Serverless](https://aws.amazon.com/opensearch-service/features/serverless/) makes it easy for customers to run large-scale search and analytics workloads without managing clusters. It automatically provisions and scales the underlying resources to deliver fast data ingestion and query responses for even the most demanding and unpredictable workloads, eliminating the need to configure and optimize clusters.
+### Data, Identity, and Messaging
 
-Support for Amazon OpenSearch Serverless may include:
-
-New Resource(s):
-
-- `aws_opensearchserverless_collection`
-- `aws_opensearchserverless_access_policy`
-- `aws_opensearchserverless_security_config`
-- `aws_opensearchserverless_security_policy`
-- `aws_opensearchserverless_vpc_endpoint`
-
-### AWS Clean Rooms
-
-Issue: [#30024](https://github.com/hashicorp/terraform-provider-aws/issues/30024)
-
-[AWS Clean Rooms](https://aws.amazon.com/clean-rooms/) helps companies and their partners more easily and securely analyze and collaborate on their collective datasets–without sharing or copying one another's underlying data. With AWS Clean Rooms, customers can create a secure data clean room in minutes, and collaborate with any other company on the AWS Cloud to generate unique insights about advertising campaigns, investment decisions, and research and development.
-
-Support for AWS Clean Rooms may include:
-
-New Resource(s):
-
-- `aws_cleanrooms_collaboration`
-- `aws_cleanrooms_configured_table`
-- `aws_cleanrooms_configured_table_analysis_rule`
-- `aws_cleanrooms_configured_table_association`
-- `aws_cleanrooms_membership`
+- **AWS Directory Service user and group management** ([#39469](https://github.com/hashicorp/terraform-provider-aws/issues/39469))
+- **Oracle Database@AWS multitenant databases (CDB/PDB)**
+- **Amazon FSx for NetApp ONTAP S3 access points** ([#45362](https://github.com/hashicorp/terraform-provider-aws/issues/45362))
+- **AWS End User Messaging protect configurations** ([#39605](https://github.com/hashicorp/terraform-provider-aws/issues/39605))
 
 ## Enhancements to Existing Services
 
-This quarter most of our efforts will be focused on enhancements and stability improvements of our core services, rather than adding brand new services to the provider. The following list comprises the items most important to the community.
+Alongside new service coverage, we will continue expanding and improving existing AWS resources, with particular focus on highly requested community and customer asks.
 
-- [Lack of support for sso-session in .aws/config](https://github.com/hashicorp/terraform-provider-aws/issues/28263)
-- [Cognito User Pool: cannot modify or remove schema items](https://github.com/hashicorp/terraform-provider-aws/issues/21654)
-- [aws_wafv2_web_acl - Error: Provider produced inconsistent final plan](https://github.com/hashicorp/terraform-provider-aws/issues/23992)
-- [aws_lb_target_group_attachment: target_id should be a list](https://github.com/hashicorp/terraform-provider-aws/issues/9901)
-- [Extend Secrets Manager Rotation Configuration](https://github.com/hashicorp/terraform-provider-aws/issues/22969)
-
-## Major Release v5
-
-The release of version 5.0 of the Terraform AWS provider will bring highly anticipated updates to default tags, and make changes and deprecations.
-
-### Default Tags
-
-Default tags in the Terraform AWS provider allow practitioners to define common metadata tags at the provider level. These tags are then applied to all supported resources in the Terraform configuration. Previously, assumptions and restrictions were made to allow this feature to function across as many resources as possible. However, it could be difficult to retrofit existing code, causing frustrating manual intervention.
-Thanks to new features available in the [Terraform plugin SDK](https://developer.hashicorp.com/terraform/plugin/sdkv2) and the [Terraform plugin framework](https://developer.hashicorp.com/terraform/plugin/framework), we have removed several limitations which made default tags difficult to integrate with existing resources and modules.
-
-The updates in version 5.0 solve for:
-
-- Inconsistent final plans that cause failures when tags are computed.
-- Identical tags in both default tags and resource tags.
-- Perpetual diffs within tag configurations.
-
-### Remove EC2 Classic Functionality
-
-In 2021 AWS [announced](https://aws.amazon.com/blogs/aws/ec2-classic-is-retiring-heres-how-to-prepare/) the retirement of EC2 Classic Networking functionality. This was scheduled to occur on August 15th, 2022. Support for the functionality was extended until late September when any AWS customers who had qualified for extension finished their migration. At that time those features were marked as deprecated and it is now time to remove them as the functionality is no longer available through AWS. While this is a standard deprecation, this is a major feature removal.
-
-### Updating RDS Identifiers In–Place
-
-Allow DB names to be updated in place. This is now supported by AWS, so we should allow its use. Practitioners will now be able to change names without a recreation. Details for this issue can be tracked in issue [#507](https://github.com/hashicorp/terraform-provider-aws/issues/507).
-
-### Remove Default Value from Engine Parameters
-
-Removes a default value that does not have a parallel with AWS and causes unexpected behavior for end users. Practitioners will now have to specify a value. Details for this issue can be tracked in issue [#27960](https://github.com/hashicorp/terraform-provider-aws/issues/27960).
+- [Round out Lambda MicroVMs with image hooks, logging, and resource settings, plus an image version data source](https://github.com/hashicorp/terraform-provider-aws/issues/48526)
+- [Use an RDS cluster as the replication source for `aws_db_instance`](https://github.com/hashicorp/terraform-provider-aws/issues/39270)
+- [Expose `publicly_accessible` on `aws_rds_cluster`](https://github.com/hashicorp/terraform-provider-aws/issues/39618)
+- [Update `tunnel_bandwidth` on `aws_vpn_connection` without replacement](https://github.com/hashicorp/terraform-provider-aws/pull/47843)
+- [Add a placement group to `aws_instance` without recreation](https://github.com/hashicorp/terraform-provider-aws/issues/47679)
+- [Manage AWS Managed Microsoft AD directory settings](https://github.com/hashicorp/terraform-provider-aws/issues/46905)
+- [Expanded QuickSight custom permissions](https://github.com/hashicorp/terraform-provider-aws/pull/47135), including deny-by-default and user-level permissions
+- [Directory Service IP routes](https://github.com/hashicorp/terraform-provider-aws/issues/50129) (released in v6.67.0)
+- [`platform_version` for `aws_bedrockagentcore_agent_runtime`](https://github.com/hashicorp/terraform-provider-aws/issues/50078) (merged; ships in v6.68.0)
+- Stability and correctness improvements for tag plan behavior, KMS key deletion, Direct Connect MACsec keys, and CloudWatch Logs metric filter limits
 
 ## Disclosures
 

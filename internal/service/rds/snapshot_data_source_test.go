@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package rds_test
@@ -7,10 +7,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/service/rds"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccRDSSnapshotDataSource_basic(t *testing.T) {
@@ -19,14 +18,14 @@ func TestAccRDSSnapshotDataSource_basic(t *testing.T) {
 		t.Skip("skipping long-running test in short mode")
 	}
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_db_snapshot.test"
 	ds1Name := "data.aws_db_snapshot.by_id"
 	ds2Name := "data.aws_db_snapshot.by_tags"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, rds.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.RDSServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -35,13 +34,17 @@ func TestAccRDSSnapshotDataSource_basic(t *testing.T) {
 					resource.TestCheckResourceAttrPair(ds1Name, "db_instance_identifier", resourceName, "db_instance_identifier"),
 					resource.TestCheckResourceAttrPair(ds1Name, "db_snapshot_arn", resourceName, "db_snapshot_arn"),
 					resource.TestCheckResourceAttrPair(ds1Name, "db_snapshot_identifier", resourceName, "db_snapshot_identifier"),
-					resource.TestCheckResourceAttrPair(ds1Name, "tags.%", resourceName, "tags.%"),
+					resource.TestCheckResourceAttrPair(ds1Name, acctest.CtTagsPercent, resourceName, acctest.CtTagsPercent),
+					resource.TestCheckResourceAttrSet(ds1Name, "snapshot_create_time"),
+					resource.TestCheckResourceAttrSet(ds1Name, "original_snapshot_create_time"),
 					resource.TestCheckResourceAttr(ds1Name, "tags.Name", rName),
 
 					resource.TestCheckResourceAttrPair(ds2Name, "db_instance_identifier", resourceName, "db_instance_identifier"),
 					resource.TestCheckResourceAttrPair(ds2Name, "db_snapshot_arn", resourceName, "db_snapshot_arn"),
 					resource.TestCheckResourceAttrPair(ds2Name, "db_snapshot_identifier", resourceName, "db_snapshot_identifier"),
-					resource.TestCheckResourceAttrPair(ds1Name, "tags.%", resourceName, "tags.%"),
+					resource.TestCheckResourceAttrSet(ds2Name, "snapshot_create_time"),
+					resource.TestCheckResourceAttrSet(ds2Name, "original_snapshot_create_time"),
+					resource.TestCheckResourceAttrPair(ds1Name, acctest.CtTagsPercent, resourceName, acctest.CtTagsPercent),
 					resource.TestCheckResourceAttr(ds2Name, "tags.Name", rName),
 				),
 			},

@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package acctest
@@ -6,10 +6,10 @@ package acctest
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // MD5 used for test public key fingerprints, not cryptographic security
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // SHA1 used for X.509 SubjectKeyId in test certificates (standard practice), not cryptographic security
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
@@ -26,11 +26,20 @@ const (
 	PEMBlockTypeECPrivateKey       = `EC PRIVATE KEY`
 	PEMBlockTypeRSAPrivateKey      = `RSA PRIVATE KEY`
 	PEMBlockTypePublicKey          = `PUBLIC KEY`
+	PEMBlockTypeX509CRL            = `X509 CRL`
+
+	bitShift128 = 128
 )
 
 var (
-	tlsX509CertificateSerialNumberLimit = new(big.Int).Lsh(big.NewInt(1), 128) //nolint:gomnd
+	tlsX509CertificateSerialNumberLimit = new(big.Int).Lsh(big.NewInt(1), bitShift128)
 )
+
+// TLSPEMRemoveRSAPrivateKeyEncapsulationBoundaries removes RSA private key
+// pre and post encapsulation boundaries from a PEM string.
+func TLSPEMRemoveRSAPrivateKeyEncapsulationBoundaries(pem string) string {
+	return removePEMEncapsulationBoundaries(pem, PEMBlockTypeRSAPrivateKey)
+}
 
 // TLSPEMRemovePublicKeyEncapsulationBoundaries removes public key
 // pre and post encapsulation boundaries from a PEM string.
@@ -55,6 +64,8 @@ func pemPostEncapsulationBoundary(label string) string {
 // Wrap with TLSPEMEscapeNewlines() to allow simple fmt.Sprintf()
 // configurations such as: private_key_pem = "%[1]s"
 func TLSECDSAPrivateKeyPEM(t *testing.T, curveName string) string {
+	t.Helper()
+
 	curve := ellipticCurveForName(curveName)
 
 	if curve == nil {
@@ -83,6 +94,8 @@ func TLSECDSAPrivateKeyPEM(t *testing.T, curveName string) string {
 
 // TLSECDSAPublicKeyPEM generates an ECDSA public key PEM string and fingerprint.
 func TLSECDSAPublicKeyPEM(t *testing.T, keyPem string) (string, string) {
+	t.Helper()
+
 	keyBlock, _ := pem.Decode([]byte(keyPem))
 
 	key, err := x509.ParseECPrivateKey(keyBlock.Bytes)
@@ -102,7 +115,7 @@ func TLSECDSAPublicKeyPEM(t *testing.T, keyPem string) (string, string) {
 		Type:  PEMBlockTypePublicKey,
 	}
 
-	md5sum := md5.Sum(publicKeyBytes)
+	md5sum := md5.Sum(publicKeyBytes) //nolint:gosec // MD5 used for acceptance test public key fingerprints, not cryptographic security
 	hexarray := make([]string, len(md5sum))
 	for i, c := range md5sum {
 		hexarray[i] = hex.EncodeToString([]byte{c})
@@ -115,6 +128,8 @@ func TLSECDSAPublicKeyPEM(t *testing.T, keyPem string) (string, string) {
 // Wrap with TLSPEMEscapeNewlines() to allow simple fmt.Sprintf()
 // configurations such as: private_key_pem = "%[1]s"
 func TLSRSAPrivateKeyPEM(t *testing.T, bits int) string {
+	t.Helper()
+
 	key, err := rsa.GenerateKey(rand.Reader, bits)
 
 	if err != nil {
@@ -133,6 +148,8 @@ func TLSRSAPrivateKeyPEM(t *testing.T, bits int) string {
 // Wrap with TLSPEMEscapeNewlines() to allow simple fmt.Sprintf()
 // configurations such as: public_key_pem = "%[1]s"
 func TLSRSAPublicKeyPEM(t *testing.T, keyPem string) string {
+	t.Helper()
+
 	keyBlock, _ := pem.Decode([]byte(keyPem))
 
 	key, err := x509.ParsePKCS1PrivateKey(keyBlock.Bytes)
@@ -155,10 +172,16 @@ func TLSRSAPublicKeyPEM(t *testing.T, keyPem string) string {
 	return string(pem.EncodeToMemory(block))
 }
 
+const (
+	hoursForCertificateValidity = 24
+)
+
 // TLSRSAX509LocallySignedCertificatePEM generates a local CA x509 certificate PEM string.
 // Wrap with TLSPEMEscapeNewlines() to allow simple fmt.Sprintf()
 // configurations such as: certificate_pem = "%[1]s"
 func TLSRSAX509LocallySignedCertificatePEM(t *testing.T, caKeyPem, caCertificatePem, keyPem, commonName string) string {
+	t.Helper()
+
 	caCertificateBlock, _ := pem.Decode([]byte(caCertificatePem))
 
 	caCertificate, err := x509.ParseCertificate(caCertificateBlock.Bytes)
@@ -193,7 +216,7 @@ func TLSRSAX509LocallySignedCertificatePEM(t *testing.T, caKeyPem, caCertificate
 		BasicConstraintsValid: true,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-		NotAfter:              time.Now().Add(24 * time.Hour), //nolint:gomnd
+		NotAfter:              time.Now().Add(hoursForCertificateValidity * time.Hour),
 		NotBefore:             time.Now(),
 		SerialNumber:          serialNumber,
 		Subject: pkix.Name{
@@ -220,6 +243,8 @@ func TLSRSAX509LocallySignedCertificatePEM(t *testing.T, caKeyPem, caCertificate
 // Wrap with TLSPEMEscapeNewlines() to allow simple fmt.Sprintf()
 // configurations such as: root_certificate_pem = "%[1]s"
 func TLSRSAX509SelfSignedCACertificatePEM(t *testing.T, keyPem string) string {
+	t.Helper()
+
 	keyBlock, _ := pem.Decode([]byte(keyPem))
 
 	key, err := x509.ParsePKCS1PrivateKey(keyBlock.Bytes)
@@ -234,8 +259,7 @@ func TLSRSAX509SelfSignedCACertificatePEM(t *testing.T, keyPem string) string {
 		t.Fatal(err)
 	}
 
-	publicKeyBytesSha1 := sha1.Sum(publicKeyBytes)
-
+	publicKeyBytesSha1 := sha1.Sum(publicKeyBytes) //nolint:gosec // SHA1 used for X.509 SubjectKeyId in test certificates (standard practice), not cryptographic security
 	serialNumber, err := rand.Int(rand.Reader, tlsX509CertificateSerialNumberLimit)
 
 	if err != nil {
@@ -246,8 +270,8 @@ func TLSRSAX509SelfSignedCACertificatePEM(t *testing.T, keyPem string) string {
 		BasicConstraintsValid: true,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		IsCA:                  true,
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-		NotAfter:              time.Now().Add(24 * time.Hour), //nolint:gomnd
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment | x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		NotAfter:              time.Now().Add(hoursForCertificateValidity * time.Hour),
 		NotBefore:             time.Now(),
 		SerialNumber:          serialNumber,
 		Subject: pkix.Name{
@@ -271,12 +295,55 @@ func TLSRSAX509SelfSignedCACertificatePEM(t *testing.T, keyPem string) string {
 	return string(pem.EncodeToMemory(certificateBlock))
 }
 
+// TLSRSAX509CertificateRevocationListPEM generates an empty x509 certificate
+// revocation list (CRL) PEM string signed by the given CA key and certificate.
+func TLSRSAX509CertificateRevocationListPEM(t *testing.T, caKeyPem, caCertificatePem string) string {
+	t.Helper()
+
+	keyBlock, _ := pem.Decode([]byte(caKeyPem))
+
+	key, err := x509.ParsePKCS1PrivateKey(keyBlock.Bytes)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	certificateBlock, _ := pem.Decode([]byte(caCertificatePem))
+
+	caCertificate, err := x509.ParseCertificate(certificateBlock.Bytes)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	template := &x509.RevocationList{
+		Number:     big.NewInt(1),
+		ThisUpdate: time.Now(),
+		NextUpdate: time.Now().Add(hoursForCertificateValidity * time.Hour),
+	}
+
+	crlBytes, err := x509.CreateRevocationList(rand.Reader, template, caCertificate, key)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	crlBlock := &pem.Block{
+		Bytes: crlBytes,
+		Type:  PEMBlockTypeX509CRL,
+	}
+
+	return string(pem.EncodeToMemory(crlBlock))
+}
+
 // TLSRSAX509SelfSignedCACertificateForRolesAnywhereTrustAnchorPEM generates a x509 CA certificate PEM string.
 // The CA certificate is suitable for use as an IAM RolesAnywhere Trust Anchor.
 // See https://docs.aws.amazon.com/rolesanywhere/latest/userguide/trust-model.html#signature-verification.
 // Wrap with TLSPEMEscapeNewlines() to allow simple fmt.Sprintf()
 // configurations such as: root_certificate_pem = "%[1]s"
 func TLSRSAX509SelfSignedCACertificateForRolesAnywhereTrustAnchorPEM(t *testing.T, keyPem string) string {
+	t.Helper()
+
 	keyBlock, _ := pem.Decode([]byte(keyPem))
 
 	key, err := x509.ParsePKCS1PrivateKey(keyBlock.Bytes)
@@ -291,7 +358,7 @@ func TLSRSAX509SelfSignedCACertificateForRolesAnywhereTrustAnchorPEM(t *testing.
 		t.Fatal(err)
 	}
 
-	publicKeyBytesSha1 := sha1.Sum(publicKeyBytes)
+	publicKeyBytesSha1 := sha1.Sum(publicKeyBytes) //nolint:gosec // SHA1 used for X.509 SubjectKeyId in test certificates (standard practice), not cryptographic security
 
 	serialNumber, err := rand.Int(rand.Reader, tlsX509CertificateSerialNumberLimit)
 
@@ -304,7 +371,7 @@ func TLSRSAX509SelfSignedCACertificateForRolesAnywhereTrustAnchorPEM(t *testing.
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		IsCA:                  true,
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		NotAfter:              time.Now().Add(24 * time.Hour), //nolint:gomnd
+		NotAfter:              time.Now().Add(hoursForCertificateValidity * time.Hour),
 		NotBefore:             time.Now(),
 		SerialNumber:          serialNumber,
 		SignatureAlgorithm:    x509.SHA256WithRSA,
@@ -329,10 +396,27 @@ func TLSRSAX509SelfSignedCACertificateForRolesAnywhereTrustAnchorPEM(t *testing.
 	return string(pem.EncodeToMemory(certificateBlock))
 }
 
-// TLSRSAX509SelfSignedCertificatePEM generates a x509 certificate PEM string.
+// TLSRSAX509SelfSignedCertificatePEM generates a x509 certificate PEM string with server authentication extended key usage.
 // Wrap with TLSPEMEscapeNewlines() to allow simple fmt.Sprintf()
 // configurations such as: private_key_pem = "%[1]s"
 func TLSRSAX509SelfSignedCertificatePEM(t *testing.T, keyPem, commonName string) string {
+	t.Helper()
+
+	return tlsRSAX509SelfSignedCertificatePEM(t, keyPem, commonName, x509.ExtKeyUsageServerAuth)
+}
+
+// TLSRSAX509SelfSignedClientCertificatePEM generates a x509 certificate PEM string with client authentication extended key usage.
+// Wrap with TLSPEMEscapeNewlines() to allow simple fmt.Sprintf()
+// configurations such as: certificate_pem = "%[1]s"
+func TLSRSAX509SelfSignedClientCertificatePEM(t *testing.T, keyPem, commonName string) string {
+	t.Helper()
+
+	return tlsRSAX509SelfSignedCertificatePEM(t, keyPem, commonName, x509.ExtKeyUsageClientAuth)
+}
+
+func tlsRSAX509SelfSignedCertificatePEM(t *testing.T, keyPem, commonName string, extKeyUsage x509.ExtKeyUsage) string {
+	t.Helper()
+
 	keyBlock, _ := pem.Decode([]byte(keyPem))
 
 	key, err := x509.ParsePKCS1PrivateKey(keyBlock.Bytes)
@@ -349,9 +433,9 @@ func TLSRSAX509SelfSignedCertificatePEM(t *testing.T, keyPem, commonName string)
 
 	certificate := &x509.Certificate{
 		BasicConstraintsValid: true,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		ExtKeyUsage:           []x509.ExtKeyUsage{extKeyUsage},
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-		NotAfter:              time.Now().Add(24 * time.Hour), //nolint:gomnd
+		NotAfter:              time.Now().Add(hoursForCertificateValidity * time.Hour),
 		NotBefore:             time.Now(),
 		SerialNumber:          serialNumber,
 		Subject: pkix.Name{
@@ -379,6 +463,8 @@ func TLSRSAX509SelfSignedCertificatePEM(t *testing.T, keyPem, commonName string)
 // Wrap with TLSPEMEscapeNewlines() to allow simple fmt.Sprintf()
 // configurations such as: certificate_signing_request_pem = "%[1]s" private_key_pem = "%[2]s"
 func TLSRSAX509CertificateRequestPEM(t *testing.T, keyBits int, commonName string) (string, string) {
+	t.Helper()
+
 	keyBytes, err := rsa.GenerateKey(rand.Reader, keyBits)
 
 	if err != nil {

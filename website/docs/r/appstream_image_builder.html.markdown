@@ -49,38 +49,39 @@ The following arguments are optional:
 * `iam_role_arn` - (Optional) ARN of the IAM role to apply to the image builder.
 * `image_arn` - (Optional, Required if `image_name` not provided) ARN of the public, private, or shared image to use.
 * `image_name` - (Optional, Required if `image_arn` not provided) Name of the image used to create the image builder.
-* `vpc_config` - (Optional) Configuration block for the VPC configuration for the image builder. See below.
+* `region` - (Optional) Region where this resource will be [managed](https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints). Defaults to the Region set in the [provider configuration](https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference).
 * `tags` - (Optional) Map of tags to assign to the instance. If configured with a provider [`default_tags` configuration block](https://registry.terraform.io/providers/hashicorp/aws/latest/docs#default_tags-configuration-block) present, tags with matching keys will overwrite those defined at the provider-level.
+* `vpc_config` - (Optional) Configuration block for the VPC configuration for the image builder. See below.
 
-### `access_endpoint`
+### `access_endpoint` Block
 
 The `access_endpoint` block supports the following arguments:
 
-* `endpoint_type` - (Required) Type of interface endpoint.
-* `vpce_id` - (Optional) Identifier (ID) of the VPC in which the interface endpoint is used.
+* `endpoint_type` - (Required) Type of interface endpoint. For valid values, refer to the [AWS documentation](https://docs.aws.amazon.com/appstream2/latest/APIReference/API_AccessEndpoint.html).
+* `vpce_id` - (Optional) Identifier (ID) of the interface VPC endpoint.
 
-### `domain_join_info`
+### `domain_join_info` Block
 
 The `domain_join_info` block supports the following arguments:
 
 * `directory_name` - (Optional) Fully qualified name of the directory (for example, corp.example.com).
 * `organizational_unit_distinguished_name` - (Optional) Distinguished name of the organizational unit for computer accounts.
 
-### `vpc_config`
+### `vpc_config` Block
 
 The `vpc_config` block supports the following arguments:
 
 * `security_group_ids` - (Optional) Identifiers of the security groups for the image builder or image builder.
-* `subnet_ids` - (Optional) Identifiers of the subnets to which a network interface is attached from the image builder instance or image builder instance.
+* `subnet_ids` - (Optional) Identifier of the subnet to which a network interface is attached from the image builder instance.
 
 ## Attribute Reference
 
 This resource exports the following attributes in addition to the arguments above:
 
-* `arn` - ARN of the appstream image builder.
+* `arn` - ARN of the AppStream image builder.
 * `created_time` -  Date and time, in UTC and extended RFC 3339 format, when the image builder was created.
 * `id` - Name of the image builder.
-* `state` - State of the image builder. Can be: `PENDING`, `UPDATING_AGENT`, `RUNNING`, `STOPPING`, `STOPPED`, `REBOOTING`, `SNAPSHOTTING`, `DELETING`, `FAILED`, `UPDATING`, `PENDING_QUALIFICATION`
+* `state` - State of the image builder. For valid values, refer to the [AWS documentation](https://docs.aws.amazon.com/appstream2/latest/APIReference/API_ImageBuilder.html#AppStream2-Type-ImageBuilder-State).
 * `tags_all` - Map of tags assigned to the resource, including those inherited from the provider [`default_tags` configuration block](https://registry.terraform.io/providers/hashicorp/aws/latest/docs#default_tags-configuration-block).
 
 ## Import

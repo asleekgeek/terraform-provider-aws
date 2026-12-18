@@ -1,27 +1,28 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package mediastore
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"time"
 
-	"github.com/YakDriver/regexache"
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/mediastore"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/mediastore"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/mediastore/types"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/enum"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
+	lazyvalidation "github.com/hashicorp/terraform-provider-aws/internal/sdkv2/validation/lazy"
 	tftags "github.com/hashicorp/terraform-provider-aws/internal/tags"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
-	"github.com/hashicorp/terraform-provider-aws/internal/verify"
 	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
@@ -36,55 +37,48 @@ func ResourceContainer() *schema.Resource {
 		Importer: &schema.ResourceImporter{
 			StateContext: schema.ImportStatePassthroughContext,
 		},
-		Schema: map[string]*schema.Schema{
-			"name": {
-				Type:         schema.TypeString,
-				Required:     true,
-				ForceNew:     true,
-				ValidateFunc: validation.StringMatch(regexache.MustCompile(`^\w+$`), "must contain alphanumeric characters or underscores"),
-			},
-			"arn": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"endpoint": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			names.AttrTags:    tftags.TagsSchema(),
-			names.AttrTagsAll: tftags.TagsSchemaComputed(),
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrName: {
+					Type:         schema.TypeString,
+					Required:     true,
+					ForceNew:     true,
+					ValidateFunc: lazyvalidation.StringMatch(`^\w+$`, "must contain alphanumeric characters or underscores"),
+				},
+				names.AttrARN: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				names.AttrEndpoint: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				names.AttrTags:    tftags.TagsSchema(),
+				names.AttrTagsAll: tftags.TagsSchemaOptionalComputedWarnShouldBeComputedOnly(),
+			}
 		},
-
-		CustomizeDiff: verify.SetTagsDiff,
+		DeprecationMessage: "aws_media_store_container is deprecated. Use S3, AWS MediaPackage, or other storage solution instead.",
 	}
 }
 
-func resourceContainerCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceContainerCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).MediaStoreConn(ctx)
+	conn := meta.(*conns.AWSClient).MediaStoreClient(ctx)
 
 	input := &mediastore.CreateContainerInput{
-		ContainerName: aws.String(d.Get("name").(string)),
+		ContainerName: aws.String(d.Get(names.AttrName).(string)),
 		Tags:          getTagsIn(ctx),
 	}
 
-	resp, err := conn.CreateContainerWithContext(ctx, input)
+	resp, err := conn.CreateContainer(ctx, input)
 	if err != nil {
 		return sdkdiag.AppendErrorf(diags, "creating MediaStore Container: %s", err)
 	}
 
-	d.SetId(aws.StringValue(resp.Container.Name))
+	d.SetId(aws.ToString(resp.Container.Name))
 
-	stateConf := &retry.StateChangeConf{
-		Pending:    []string{mediastore.ContainerStatusCreating},
-		Target:     []string{mediastore.ContainerStatusActive},
-		Refresh:    containerRefreshStatusFunc(ctx, conn, d.Id()),
-		Timeout:    10 * time.Minute,
-		Delay:      10 * time.Second,
-		MinTimeout: 3 * time.Second,
-	}
+	_, err = waitContainerActive(ctx, conn, d.Id())
 
-	_, err = stateConf.WaitForStateContext(ctx)
 	if err != nil {
 		return sdkdiag.AppendErrorf(diags, "creating MediaStore Container (%s): waiting for completion: %s", d.Id(), err)
 	}
@@ -92,32 +86,31 @@ func resourceContainerCreate(ctx context.Context, d *schema.ResourceData, meta i
 	return append(diags, resourceContainerRead(ctx, d, meta)...)
 }
 
-func resourceContainerRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceContainerRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).MediaStoreConn(ctx)
+	conn := meta.(*conns.AWSClient).MediaStoreClient(ctx)
 
-	input := &mediastore.DescribeContainerInput{
-		ContainerName: aws.String(d.Id()),
-	}
-	resp, err := conn.DescribeContainerWithContext(ctx, input)
-	if tfawserr.ErrCodeEquals(err, mediastore.ErrCodeContainerNotFoundException) {
+	resp, err := findContainerByName(ctx, conn, d.Id())
+
+	if retry.NotFound(err) {
 		log.Printf("[WARN] No Container found: %s, removing from state", d.Id())
 		d.SetId("")
 		return diags
 	}
+
 	if err != nil {
 		return sdkdiag.AppendErrorf(diags, "reading MediaStore Container %s: %s", d.Id(), err)
 	}
 
-	arn := aws.StringValue(resp.Container.ARN)
-	d.Set("arn", arn)
-	d.Set("name", resp.Container.Name)
-	d.Set("endpoint", resp.Container.Endpoint)
+	arn := aws.ToString(resp.ARN)
+	d.Set(names.AttrARN, arn)
+	d.Set(names.AttrName, resp.Name)
+	d.Set(names.AttrEndpoint, resp.Endpoint)
 
 	return diags
 }
 
-func resourceContainerUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceContainerUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	// Tags only.
@@ -125,37 +118,25 @@ func resourceContainerUpdate(ctx context.Context, d *schema.ResourceData, meta i
 	return append(diags, resourceContainerRead(ctx, d, meta)...)
 }
 
-func resourceContainerDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceContainerDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).MediaStoreConn(ctx)
+	conn := meta.(*conns.AWSClient).MediaStoreClient(ctx)
 
 	input := &mediastore.DeleteContainerInput{
 		ContainerName: aws.String(d.Id()),
 	}
-	_, err := conn.DeleteContainerWithContext(ctx, input)
+	_, err := conn.DeleteContainer(ctx, input)
+
+	if errs.IsA[*awstypes.ContainerNotFoundException](err) {
+		return diags
+	}
+
 	if err != nil {
-		if tfawserr.ErrCodeEquals(err, mediastore.ErrCodeContainerNotFoundException) {
-			return diags
-		}
 		return sdkdiag.AppendErrorf(diags, "deleting MediaStore Container (%s): %s", d.Id(), err)
 	}
 
-	dcinput := &mediastore.DescribeContainerInput{
-		ContainerName: aws.String(d.Id()),
-	}
-	err = retry.RetryContext(ctx, 5*time.Minute, func() *retry.RetryError {
-		_, err := conn.DescribeContainerWithContext(ctx, dcinput)
-		if err != nil {
-			if tfawserr.ErrCodeEquals(err, mediastore.ErrCodeContainerNotFoundException) {
-				return nil
-			}
-			return retry.NonRetryableError(err)
-		}
-		return retry.RetryableError(fmt.Errorf("Media Store Container (%s) still exists", d.Id()))
-	})
-	if tfresource.TimedOut(err) {
-		_, err = conn.DescribeContainerWithContext(ctx, dcinput)
-	}
+	_, err = waitContainerDeleted(ctx, conn, d.Id())
+
 	if err != nil {
 		return sdkdiag.AppendErrorf(diags, "deleting MediaStore Container (%s): waiting for completion: %s", d.Id(), err)
 	}
@@ -163,15 +144,78 @@ func resourceContainerDelete(ctx context.Context, d *schema.ResourceData, meta i
 	return diags
 }
 
-func containerRefreshStatusFunc(ctx context.Context, conn *mediastore.MediaStore, cn string) retry.StateRefreshFunc {
-	return func() (interface{}, string, error) {
-		input := &mediastore.DescribeContainerInput{
-			ContainerName: aws.String(cn),
+func containerRefreshStatusFunc(conn *mediastore.Client, cn string) retry.StateRefreshFunc {
+	return func(ctx context.Context) (any, string, error) {
+		resp, err := findContainerByName(ctx, conn, cn)
+
+		if retry.NotFound(err) {
+			return nil, "", nil
 		}
-		resp, err := conn.DescribeContainerWithContext(ctx, input)
+
 		if err != nil {
-			return nil, "failed", err
+			return nil, "", err
 		}
-		return resp, *resp.Container.Status, nil
+
+		return resp, string(resp.Status), nil
 	}
+}
+
+func findContainerByName(ctx context.Context, conn *mediastore.Client, id string) (*awstypes.Container, error) {
+	input := &mediastore.DescribeContainerInput{
+		ContainerName: aws.String(id),
+	}
+
+	output, err := conn.DescribeContainer(ctx, input)
+
+	if errs.IsA[*awstypes.ContainerNotFoundException](err) {
+		return nil, &retry.NotFoundError{
+			LastError: err,
+		}
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	if output == nil || output.Container == nil {
+		return nil, tfresource.NewEmptyResultError()
+	}
+
+	return output.Container, nil
+}
+
+func waitContainerActive(ctx context.Context, conn *mediastore.Client, id string) (*awstypes.Container, error) {
+	stateConf := &retry.StateChangeConf{
+		Pending:    enum.Slice(awstypes.ContainerStatusCreating),
+		Target:     enum.Slice(awstypes.ContainerStatusActive),
+		Refresh:    containerRefreshStatusFunc(conn, id),
+		Timeout:    10 * time.Minute,
+		Delay:      10 * time.Second,
+		MinTimeout: 3 * time.Second,
+	}
+
+	outputRaw, err := stateConf.WaitForStateContext(ctx)
+	if v, ok := outputRaw.(*awstypes.Container); ok {
+		return v, err
+	}
+
+	return nil, err
+}
+
+func waitContainerDeleted(ctx context.Context, conn *mediastore.Client, id string) (*awstypes.Container, error) {
+	stateConf := &retry.StateChangeConf{
+		Pending:    enum.Slice(awstypes.ContainerStatusDeleting),
+		Target:     []string{},
+		Refresh:    containerRefreshStatusFunc(conn, id),
+		Timeout:    10 * time.Minute,
+		Delay:      10 * time.Second,
+		MinTimeout: 3 * time.Second,
+	}
+
+	outputRaw, err := stateConf.WaitForStateContext(ctx)
+	if v, ok := outputRaw.(*awstypes.Container); ok {
+		return v, err
+	}
+
+	return nil, err
 }

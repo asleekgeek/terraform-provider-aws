@@ -1,8 +1,7 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 //go:build generate
-// +build generate
 
 package main
 
@@ -15,10 +14,11 @@ import (
 
 	"github.com/hashicorp/terraform-provider-aws/internal/generate/common"
 	"github.com/hashicorp/terraform-provider-aws/names"
+	namesgen "github.com/hashicorp/terraform-provider-aws/names/generate"
 )
 
 var (
-	getTagFunc     = flag.String("GetTagFunc", "GetTag", "getTagFunc")
+	getTagFunc     = flag.String("GetTagFunc", "findTag", "getTagFunc")
 	idAttribName   = flag.String("IDAttribName", "resource_arn", "idAttribName")
 	updateTagsFunc = flag.String("UpdateTagsFunc", "updateTags", "updateTagsFunc")
 )
@@ -31,20 +31,20 @@ func usage() {
 }
 
 type TemplateData struct {
-	AWSService           string
 	AWSServiceUpper      string
 	ProviderResourceName string
 	ServicePackage       string
 
-	CreateTagsFunc string
 	GetTagFunc     string
 	IDAttribName   string
-
 	UpdateTagsFunc string
-	WithContext    bool
 }
 
 func main() {
+	const (
+		resourceFilename     = `tag_gen.go`
+		resourceTestFilename = `tag_gen_test.go`
+	)
 	g := common.NewGenerator()
 
 	log.SetFlags(0)
@@ -52,39 +52,30 @@ func main() {
 	flag.Parse()
 
 	servicePackage := os.Getenv("GOPACKAGE")
-	awsService, err := names.AWSGoV1Package(servicePackage)
-
-	if err != nil {
-		g.Fatalf("encountered: %s", err)
-	}
-
 	u, err := names.ProviderNameUpper(servicePackage)
-
 	if err != nil {
 		g.Fatalf("encountered: %s", err)
 	}
 
-	providerResName := fmt.Sprintf("aws_%s_tag", servicePackage)
+	resourceName := fmt.Sprintf("aws_%s_tag", servicePackage)
+
+	ian := *idAttribName
+	ian = namesgen.ConstOrQuote(ian)
 
 	templateData := TemplateData{
-		AWSService:           awsService,
 		AWSServiceUpper:      u,
-		ProviderResourceName: providerResName,
+		ProviderResourceName: resourceName,
 		ServicePackage:       servicePackage,
 
 		GetTagFunc:     *getTagFunc,
-		IDAttribName:   *idAttribName,
+		IDAttribName:   ian,
 		UpdateTagsFunc: *updateTagsFunc,
 	}
 
-	const (
-		resourceFilename     = "tag_gen.go"
-		resourceTestFilename = "tag_gen_test.go"
-	)
-
+	g.Infof("Generating internal/service/%s/%s", servicePackage, resourceFilename)
 	d := g.NewGoFileDestination(resourceFilename)
 
-	if err := d.WriteTemplate("taggen", resourceTemplateBody, templateData); err != nil {
+	if err := d.BufferTemplate("taggen", resourceTemplateBody, templateData); err != nil {
 		g.Fatalf("generating file (%s): %s", resourceFilename, err)
 	}
 
@@ -92,9 +83,10 @@ func main() {
 		g.Fatalf("generating file (%s): %s", resourceFilename, err)
 	}
 
+	g.Infof("Generating internal/service/%s/%s", servicePackage, resourceTestFilename)
 	d = g.NewGoFileDestination(resourceTestFilename)
 
-	if err := d.WriteTemplate("taggen", resourceTestTemplateBody, templateData); err != nil {
+	if err := d.BufferTemplate("taggen", resourceTestTemplateBody, templateData); err != nil {
 		g.Fatalf("generating file (%s): %s", resourceTestFilename, err)
 	}
 
@@ -103,8 +95,8 @@ func main() {
 	}
 }
 
-//go:embed resource.tmpl
+//go:embed resource.go.gtpl
 var resourceTemplateBody string
 
-//go:embed tests.tmpl
+//go:embed tests.go.gtpl
 var resourceTestTemplateBody string

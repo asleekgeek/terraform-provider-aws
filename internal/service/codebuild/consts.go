@@ -1,15 +1,10 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package codebuild
 
 import (
 	"time"
-)
-
-const (
-	ResNameReportGroup = "Report Group"
-	ResNameWebhook     = "Webhook"
 )
 
 const (

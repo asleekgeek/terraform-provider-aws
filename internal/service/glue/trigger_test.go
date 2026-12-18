@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package glue_test
@@ -8,45 +8,46 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/glue"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
+	"github.com/YakDriver/regexache"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/glue/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
 	tfglue "github.com/hashicorp/terraform-provider-aws/internal/service/glue"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccGlueTrigger_basic(t *testing.T) {
 	ctx := acctest.Context(t)
-	var trigger glue.Trigger
+	var trigger awstypes.Trigger
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_glue_trigger.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, glue.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.GlueServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTriggerDestroy(ctx),
+		CheckDestroy:             testAccCheckTriggerDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTriggerConfig_onDemand(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
 					resource.TestCheckResourceAttr(resourceName, "actions.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "actions.0.job_name", rName),
 					resource.TestCheckResourceAttr(resourceName, "actions.0.notification_property.#", "0"),
-					acctest.CheckResourceAttrRegionalARN(resourceName, "arn", "glue", fmt.Sprintf("trigger/%s", rName)),
-					resource.TestCheckResourceAttr(resourceName, "description", ""),
-					resource.TestCheckResourceAttr(resourceName, "enabled", "true"),
-					resource.TestCheckResourceAttr(resourceName, "name", rName),
+					acctest.CheckResourceAttrRegionalARN(ctx, resourceName, names.AttrARN, "glue", fmt.Sprintf("trigger/%s", rName)),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDescription, ""),
+					resource.TestCheckResourceAttr(resourceName, names.AttrEnabled, acctest.CtTrue),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, rName),
 					resource.TestCheckResourceAttr(resourceName, "predicate.#", "0"),
-					resource.TestCheckResourceAttr(resourceName, "schedule", ""),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "0"),
-					resource.TestCheckResourceAttr(resourceName, "type", "ON_DEMAND"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrSchedule, ""),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsPercent, "0"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "ON_DEMAND"),
 					resource.TestCheckResourceAttr(resourceName, "workflow_name", ""),
 					resource.TestCheckResourceAttr(resourceName, "event_batching_condition.#", "0"),
 				),
@@ -55,7 +56,7 @@ func TestAccGlueTrigger_basic(t *testing.T) {
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"enabled"},
+				ImportStateVerifyIgnore: []string{names.AttrEnabled},
 			},
 		},
 	})
@@ -63,48 +64,48 @@ func TestAccGlueTrigger_basic(t *testing.T) {
 
 func TestAccGlueTrigger_crawler(t *testing.T) {
 	ctx := acctest.Context(t)
-	var trigger glue.Trigger
+	var trigger awstypes.Trigger
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_glue_trigger.test_trigger"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, glue.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.GlueServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTriggerDestroy(ctx),
+		CheckDestroy:             testAccCheckTriggerDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTriggerConfig_crawler(rName, "SUCCEEDED"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
 					resource.TestCheckResourceAttr(resourceName, "actions.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "actions.0.crawler_name", rName),
 					resource.TestCheckResourceAttr(resourceName, "predicate.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "predicate.0.conditions.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "predicate.0.conditions.0.crawler_name", fmt.Sprintf("%scrawl2", rName)),
 					resource.TestCheckResourceAttr(resourceName, "predicate.0.conditions.0.crawl_state", "SUCCEEDED"),
-					resource.TestCheckResourceAttr(resourceName, "type", "CONDITIONAL"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "CONDITIONAL"),
 				),
 			},
 			{
 				Config: testAccTriggerConfig_crawler(rName, "FAILED"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
 					resource.TestCheckResourceAttr(resourceName, "actions.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "actions.0.crawler_name", rName),
 					resource.TestCheckResourceAttr(resourceName, "predicate.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "predicate.0.conditions.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "predicate.0.conditions.0.crawler_name", fmt.Sprintf("%scrawl2", rName)),
 					resource.TestCheckResourceAttr(resourceName, "predicate.0.conditions.0.crawl_state", "FAILED"),
-					resource.TestCheckResourceAttr(resourceName, "type", "CONDITIONAL"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "CONDITIONAL"),
 				),
 			},
 			{
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"enabled"},
+				ImportStateVerifyIgnore: []string{names.AttrEnabled},
 			},
 		},
 	})
@@ -112,36 +113,36 @@ func TestAccGlueTrigger_crawler(t *testing.T) {
 
 func TestAccGlueTrigger_description(t *testing.T) {
 	ctx := acctest.Context(t)
-	var trigger glue.Trigger
+	var trigger awstypes.Trigger
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_glue_trigger.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, glue.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.GlueServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTriggerDestroy(ctx),
+		CheckDestroy:             testAccCheckTriggerDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTriggerConfig_description(rName, "description1"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
-					resource.TestCheckResourceAttr(resourceName, "description", "description1"),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDescription, "description1"),
 				),
 			},
 			{
 				Config: testAccTriggerConfig_description(rName, "description2"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
-					resource.TestCheckResourceAttr(resourceName, "description", "description2"),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDescription, "description2"),
 				),
 			},
 			{
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"enabled"},
+				ImportStateVerifyIgnore: []string{names.AttrEnabled},
 			},
 		},
 	})
@@ -149,43 +150,43 @@ func TestAccGlueTrigger_description(t *testing.T) {
 
 func TestAccGlueTrigger_enabled(t *testing.T) {
 	ctx := acctest.Context(t)
-	var trigger glue.Trigger
+	var trigger awstypes.Trigger
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_glue_trigger.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, glue.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.GlueServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTriggerDestroy(ctx),
+		CheckDestroy:             testAccCheckTriggerDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTriggerConfig_enabled(rName, true),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
-					resource.TestCheckResourceAttr(resourceName, "enabled", "true"),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
+					resource.TestCheckResourceAttr(resourceName, names.AttrEnabled, acctest.CtTrue),
 				),
 			},
 			{
 				Config: testAccTriggerConfig_enabled(rName, false),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
-					resource.TestCheckResourceAttr(resourceName, "enabled", "false"),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
+					resource.TestCheckResourceAttr(resourceName, names.AttrEnabled, acctest.CtFalse),
 				),
 			},
 			{
 				Config: testAccTriggerConfig_enabled(rName, true),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
-					resource.TestCheckResourceAttr(resourceName, "enabled", "true"),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
+					resource.TestCheckResourceAttr(resourceName, names.AttrEnabled, acctest.CtTrue),
 				),
 			},
 			{
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"enabled"},
+				ImportStateVerifyIgnore: []string{names.AttrEnabled, names.AttrState}, // adding state to igonre list because trigger state changes faster before test can verify what is in TF state
 			},
 		},
 	})
@@ -193,44 +194,44 @@ func TestAccGlueTrigger_enabled(t *testing.T) {
 
 func TestAccGlueTrigger_predicate(t *testing.T) {
 	ctx := acctest.Context(t)
-	var trigger glue.Trigger
+	var trigger awstypes.Trigger
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_glue_trigger.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, glue.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.GlueServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTriggerDestroy(ctx),
+		CheckDestroy:             testAccCheckTriggerDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTriggerConfig_predicate(rName, "SUCCEEDED"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
 					resource.TestCheckResourceAttr(resourceName, "predicate.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "predicate.0.conditions.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "predicate.0.conditions.0.job_name", rName),
 					resource.TestCheckResourceAttr(resourceName, "predicate.0.conditions.0.state", "SUCCEEDED"),
-					resource.TestCheckResourceAttr(resourceName, "type", "CONDITIONAL"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "CONDITIONAL"),
 				),
 			},
 			{
 				Config: testAccTriggerConfig_predicate(rName, "FAILED"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
 					resource.TestCheckResourceAttr(resourceName, "predicate.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "predicate.0.conditions.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "predicate.0.conditions.0.job_name", rName),
 					resource.TestCheckResourceAttr(resourceName, "predicate.0.conditions.0.state", "FAILED"),
-					resource.TestCheckResourceAttr(resourceName, "type", "CONDITIONAL"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "CONDITIONAL"),
 				),
 			},
 			{
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"enabled"},
+				ImportStateVerifyIgnore: []string{names.AttrEnabled},
 			},
 		},
 	})
@@ -238,36 +239,36 @@ func TestAccGlueTrigger_predicate(t *testing.T) {
 
 func TestAccGlueTrigger_schedule(t *testing.T) {
 	ctx := acctest.Context(t)
-	var trigger glue.Trigger
+	var trigger awstypes.Trigger
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_glue_trigger.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, glue.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.GlueServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTriggerDestroy(ctx),
+		CheckDestroy:             testAccCheckTriggerDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTriggerConfig_schedule(rName, "cron(1 2 * * ? *)"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
-					resource.TestCheckResourceAttr(resourceName, "schedule", "cron(1 2 * * ? *)"),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
+					resource.TestCheckResourceAttr(resourceName, names.AttrSchedule, "cron(1 2 * * ? *)"),
 				),
 			},
 			{
 				Config: testAccTriggerConfig_schedule(rName, "cron(2 3 * * ? *)"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
-					resource.TestCheckResourceAttr(resourceName, "schedule", "cron(2 3 * * ? *)"),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
+					resource.TestCheckResourceAttr(resourceName, names.AttrSchedule, "cron(2 3 * * ? *)"),
 				),
 			},
 			{
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"enabled"},
+				ImportStateVerifyIgnore: []string{names.AttrEnabled},
 			},
 		},
 	})
@@ -275,22 +276,22 @@ func TestAccGlueTrigger_schedule(t *testing.T) {
 
 func TestAccGlueTrigger_startOnCreate(t *testing.T) {
 	ctx := acctest.Context(t)
-	var trigger glue.Trigger
+	var trigger awstypes.Trigger
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_glue_trigger.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, glue.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.GlueServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTriggerDestroy(ctx),
+		CheckDestroy:             testAccCheckTriggerDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTriggerConfig_scheduleStart(rName, "cron(1 2 * * ? *)"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
-					resource.TestCheckResourceAttr(resourceName, "schedule", "cron(1 2 * * ? *)"),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
+					resource.TestCheckResourceAttr(resourceName, names.AttrSchedule, "cron(1 2 * * ? *)"),
 				),
 			},
 			{
@@ -305,46 +306,46 @@ func TestAccGlueTrigger_startOnCreate(t *testing.T) {
 
 func TestAccGlueTrigger_tags(t *testing.T) {
 	ctx := acctest.Context(t)
-	var trigger1, trigger2, trigger3 glue.Trigger
+	var trigger1, trigger2, trigger3 awstypes.Trigger
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_glue_trigger.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, glue.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.GlueServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTriggerDestroy(ctx),
+		CheckDestroy:             testAccCheckTriggerDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccTriggerConfig_tags1(rName, "key1", "value1"),
+				Config: testAccTriggerConfig_tags1(rName, acctest.CtKey1, acctest.CtValue1),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger1),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "1"),
-					resource.TestCheckResourceAttr(resourceName, "tags.key1", "value1"),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger1),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsPercent, "1"),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsKey1, acctest.CtValue1),
 				),
 			},
 			{
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"enabled"},
+				ImportStateVerifyIgnore: []string{names.AttrEnabled},
 			},
 			{
-				Config: testAccTriggerConfig_tags2(rName, "key1", "value1updated", "key2", "value2"),
+				Config: testAccTriggerConfig_tags2(rName, acctest.CtKey1, acctest.CtValue1Updated, acctest.CtKey2, acctest.CtValue2),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger2),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "2"),
-					resource.TestCheckResourceAttr(resourceName, "tags.key1", "value1updated"),
-					resource.TestCheckResourceAttr(resourceName, "tags.key2", "value2"),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger2),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsPercent, "2"),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsKey1, acctest.CtValue1Updated),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsKey2, acctest.CtValue2),
 				),
 			},
 			{
-				Config: testAccTriggerConfig_tags1(rName, "key2", "value2"),
+				Config: testAccTriggerConfig_tags1(rName, acctest.CtKey2, acctest.CtValue2),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger3),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "1"),
-					resource.TestCheckResourceAttr(resourceName, "tags.key2", "value2"),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger3),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsPercent, "1"),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsKey2, acctest.CtValue2),
 				),
 			},
 		},
@@ -353,21 +354,21 @@ func TestAccGlueTrigger_tags(t *testing.T) {
 
 func TestAccGlueTrigger_workflowName(t *testing.T) {
 	ctx := acctest.Context(t)
-	var trigger glue.Trigger
+	var trigger awstypes.Trigger
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_glue_trigger.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, glue.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.GlueServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTriggerDestroy(ctx),
+		CheckDestroy:             testAccCheckTriggerDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTriggerConfig_workflowName(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
 					resource.TestCheckResourceAttr(resourceName, "workflow_name", rName),
 				),
 			},
@@ -375,7 +376,7 @@ func TestAccGlueTrigger_workflowName(t *testing.T) {
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"enabled"},
+				ImportStateVerifyIgnore: []string{names.AttrEnabled},
 			},
 		},
 	})
@@ -383,21 +384,21 @@ func TestAccGlueTrigger_workflowName(t *testing.T) {
 
 func TestAccGlueTrigger_Actions_notify(t *testing.T) {
 	ctx := acctest.Context(t)
-	var trigger glue.Trigger
+	var trigger awstypes.Trigger
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_glue_trigger.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, glue.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.GlueServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTriggerDestroy(ctx),
+		CheckDestroy:             testAccCheckTriggerDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTriggerConfig_actionsNotification(rName, 1),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
 					resource.TestCheckResourceAttr(resourceName, "actions.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "actions.0.job_name", rName),
 					resource.TestCheckResourceAttr(resourceName, "actions.0.notification_property.#", "1"),
@@ -408,12 +409,12 @@ func TestAccGlueTrigger_Actions_notify(t *testing.T) {
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"enabled"},
+				ImportStateVerifyIgnore: []string{names.AttrEnabled},
 			},
 			{
 				Config: testAccTriggerConfig_actionsNotification(rName, 2),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
 					resource.TestCheckResourceAttr(resourceName, "actions.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "actions.0.job_name", rName),
 					resource.TestCheckResourceAttr(resourceName, "actions.0.notification_property.#", "1"),
@@ -423,7 +424,7 @@ func TestAccGlueTrigger_Actions_notify(t *testing.T) {
 			{
 				Config: testAccTriggerConfig_actionsNotification(rName, 1),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
 					resource.TestCheckResourceAttr(resourceName, "actions.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "actions.0.job_name", rName),
 					resource.TestCheckResourceAttr(resourceName, "actions.0.notification_property.#", "1"),
@@ -436,21 +437,21 @@ func TestAccGlueTrigger_Actions_notify(t *testing.T) {
 
 func TestAccGlueTrigger_Actions_security(t *testing.T) {
 	ctx := acctest.Context(t)
-	var trigger glue.Trigger
+	var trigger awstypes.Trigger
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_glue_trigger.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, glue.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.GlueServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTriggerDestroy(ctx),
+		CheckDestroy:             testAccCheckTriggerDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTriggerConfig_actionsSecurityConfiguration(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
 					resource.TestCheckResourceAttr(resourceName, "actions.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "actions.0.job_name", rName),
 					resource.TestCheckResourceAttr(resourceName, "actions.0.security_configuration", rName),
@@ -460,7 +461,28 @@ func TestAccGlueTrigger_Actions_security(t *testing.T) {
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"enabled"},
+				ImportStateVerifyIgnore: []string{names.AttrEnabled},
+			},
+		},
+	})
+}
+
+// Ensure a null action does not trigger a panic
+// Ref: https://github.com/hashicorp/terraform-provider-aws/issues/31213
+func TestAccGlueTrigger_Actions_null(t *testing.T) {
+	ctx := acctest.Context(t)
+
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+
+	acctest.ParallelTest(ctx, t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
+		ErrorCheck:               acctest.ErrorCheck(t, names.GlueServiceID),
+		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
+		CheckDestroy:             testAccCheckTriggerDestroy(ctx, t),
+		Steps: []resource.TestStep{
+			{
+				Config:      testAccTriggerConfig_actionsNull(rName),
+				ExpectError: regexache.MustCompile(`InvalidInputException: Actions cannot be null or empty`),
 			},
 		},
 	})
@@ -468,45 +490,45 @@ func TestAccGlueTrigger_Actions_security(t *testing.T) {
 
 func TestAccGlueTrigger_onDemandDisable(t *testing.T) {
 	ctx := acctest.Context(t)
-	var trigger glue.Trigger
+	var trigger awstypes.Trigger
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_glue_trigger.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, glue.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.GlueServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTriggerDestroy(ctx),
+		CheckDestroy:             testAccCheckTriggerDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTriggerConfig_onDemand(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
-					resource.TestCheckResourceAttr(resourceName, "enabled", "true"),
-					resource.TestCheckResourceAttr(resourceName, "type", "ON_DEMAND"),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
+					resource.TestCheckResourceAttr(resourceName, names.AttrEnabled, acctest.CtTrue),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "ON_DEMAND"),
 				),
 			},
 			{
 				Config: testAccTriggerConfig_onDemandEnabled(rName, false),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
-					resource.TestCheckResourceAttr(resourceName, "enabled", "false"),
-					resource.TestCheckResourceAttr(resourceName, "type", "ON_DEMAND"),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
+					resource.TestCheckResourceAttr(resourceName, names.AttrEnabled, acctest.CtFalse),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "ON_DEMAND"),
 				),
 			},
 			{
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"enabled"},
+				ImportStateVerifyIgnore: []string{names.AttrEnabled},
 			},
 			{
 				Config: testAccTriggerConfig_onDemandEnabled(rName, true),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
-					resource.TestCheckResourceAttr(resourceName, "enabled", "true"),
-					resource.TestCheckResourceAttr(resourceName, "type", "ON_DEMAND"),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
+					resource.TestCheckResourceAttr(resourceName, names.AttrEnabled, acctest.CtTrue),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "ON_DEMAND"),
 				),
 			},
 		},
@@ -515,41 +537,41 @@ func TestAccGlueTrigger_onDemandDisable(t *testing.T) {
 
 func TestAccGlueTrigger_eventBatchingCondition(t *testing.T) {
 	ctx := acctest.Context(t)
-	var trigger glue.Trigger
+	var trigger awstypes.Trigger
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_glue_trigger.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, glue.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.GlueServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTriggerDestroy(ctx),
+		CheckDestroy:             testAccCheckTriggerDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTriggerConfig_event(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
 					resource.TestCheckResourceAttr(resourceName, "event_batching_condition.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "event_batching_condition.0.batch_size", "1"),
 					resource.TestCheckResourceAttr(resourceName, "event_batching_condition.0.batch_window", "900"),
-					resource.TestCheckResourceAttr(resourceName, "type", "EVENT"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "EVENT"),
 				),
 			},
 			{
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"enabled", "start_on_creation"},
+				ImportStateVerifyIgnore: []string{names.AttrEnabled, "start_on_creation"},
 			},
 			{
 				Config: testAccTriggerConfig_eventUpdated(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
 					resource.TestCheckResourceAttr(resourceName, "event_batching_condition.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "event_batching_condition.0.batch_size", "1"),
 					resource.TestCheckResourceAttr(resourceName, "event_batching_condition.0.batch_window", "50"),
-					resource.TestCheckResourceAttr(resourceName, "type", "EVENT"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "EVENT"),
 				),
 			},
 		},
@@ -558,30 +580,38 @@ func TestAccGlueTrigger_eventBatchingCondition(t *testing.T) {
 
 func TestAccGlueTrigger_disappears(t *testing.T) {
 	ctx := acctest.Context(t)
-	var trigger glue.Trigger
+	var trigger awstypes.Trigger
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_glue_trigger.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, glue.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.GlueServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTriggerDestroy(ctx),
+		CheckDestroy:             testAccCheckTriggerDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTriggerConfig_onDemand(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTriggerExists(ctx, resourceName, &trigger),
-					acctest.CheckResourceDisappears(ctx, acctest.Provider, tfglue.ResourceTrigger(), resourceName),
+					testAccCheckTriggerExists(ctx, t, resourceName, &trigger),
+					acctest.CheckSDKResourceDisappears(ctx, t, tfglue.ResourceTrigger(), resourceName),
 				),
 				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
 			},
 		},
 	})
 }
 
-func testAccCheckTriggerExists(ctx context.Context, resourceName string, trigger *glue.Trigger) resource.TestCheckFunc {
+func testAccCheckTriggerExists(ctx context.Context, t *testing.T, resourceName string, trigger *awstypes.Trigger) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		rs, ok := s.RootModule().Resources[resourceName]
 		if !ok {
@@ -592,7 +622,7 @@ func testAccCheckTriggerExists(ctx context.Context, resourceName string, trigger
 			return fmt.Errorf("No Glue Trigger ID is set")
 		}
 
-		conn := acctest.Provider.Meta().(*conns.AWSClient).GlueConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).GlueClient(ctx)
 
 		output, err := tfglue.FindTriggerByName(ctx, conn, rs.Primary.ID)
 		if err != nil {
@@ -603,7 +633,7 @@ func testAccCheckTriggerExists(ctx context.Context, resourceName string, trigger
 			return fmt.Errorf("Glue Trigger (%s) not found", rs.Primary.ID)
 		}
 
-		if aws.StringValue(output.Trigger.Name) == rs.Primary.ID {
+		if aws.ToString(output.Trigger.Name) == rs.Primary.ID {
 			*trigger = *output.Trigger
 			return nil
 		}
@@ -612,25 +642,25 @@ func testAccCheckTriggerExists(ctx context.Context, resourceName string, trigger
 	}
 }
 
-func testAccCheckTriggerDestroy(ctx context.Context) resource.TestCheckFunc {
+func testAccCheckTriggerDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		for _, rs := range s.RootModule().Resources {
 			if rs.Type != "aws_glue_trigger" {
 				continue
 			}
 
-			conn := acctest.Provider.Meta().(*conns.AWSClient).GlueConn(ctx)
+			conn := acctest.ProviderMeta(ctx, t).GlueClient(ctx)
 
 			output, err := tfglue.FindTriggerByName(ctx, conn, rs.Primary.ID)
 
 			if err != nil {
-				if tfawserr.ErrCodeEquals(err, glue.ErrCodeEntityNotFoundException) {
+				if errs.IsA[*awstypes.EntityNotFoundException](err) {
 					return nil
 				}
 			}
 
 			trigger := output.Trigger
-			if trigger != nil && aws.StringValue(trigger.Name) == rs.Primary.ID {
+			if trigger != nil && aws.ToString(trigger.Name) == rs.Primary.ID {
 				return fmt.Errorf("Glue Trigger %s still exists", rs.Primary.ID)
 			}
 
@@ -729,7 +759,11 @@ resource "aws_glue_trigger" "test" {
 }
 
 func testAccTriggerConfig_crawler(rName, state string) string {
-	return acctest.ConfigCompose(testAccCrawlerConfig_s3Target(rName, "s3://test_bucket"), fmt.Sprintf(`
+	return acctest.ConfigCompose(testAccCrawlerConfig_s3Target(rName, "bucket1"), fmt.Sprintf(`
+resource "aws_s3_bucket" "test2" {
+  bucket = %[1]q
+}
+
 resource "aws_glue_crawler" "test2" {
   depends_on = [aws_iam_role_policy_attachment.test-AWSGlueServiceRole]
 
@@ -738,7 +772,7 @@ resource "aws_glue_crawler" "test2" {
   role          = aws_iam_role.test.name
 
   s3_target {
-    path = "s3://test_bucket"
+    path = "s3://${aws_s3_bucket.test2.bucket}"
   }
 }
 
@@ -934,6 +968,17 @@ resource "aws_glue_trigger" "test" {
     batch_size   = 1
     batch_window = 50
   }
+}
+`, rName))
+}
+
+func testAccTriggerConfig_actionsNull(rName string) string {
+	return acctest.ConfigCompose(testAccJobConfig_required(rName), fmt.Sprintf(`
+resource "aws_glue_trigger" "test" {
+  name = %[1]q
+  type = "ON_DEMAND"
+
+  actions {}
 }
 `, rName))
 }

@@ -1,5 +1,7 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package ivschat
 
@@ -9,23 +11,25 @@ import (
 	"log"
 	"time"
 
-	"github.com/YakDriver/regexache"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ivschat"
 	"github.com/aws/aws-sdk-go-v2/service/ivschat/types"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	"github.com/hashicorp/terraform-provider-aws/internal/create"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
+	lazyvalidation "github.com/hashicorp/terraform-provider-aws/internal/sdkv2/validation/lazy"
 	tftags "github.com/hashicorp/terraform-provider-aws/internal/tags"
-	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
-	"github.com/hashicorp/terraform-provider-aws/internal/verify"
 	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 // @SDKResource("aws_ivschat_logging_configuration", name="Logging Configuration")
 // @Tags(identifierAttribute="id")
+// @ArnIdentity
+// @Testing(existsType="github.com/aws/aws-sdk-go-v2/service/ivschat;ivschat.GetLoggingConfigurationOutput")
+// @Testing(preIdentityVersion="v6.5.0")
 func ResourceLoggingConfiguration() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceLoggingConfigurationCreate,
@@ -33,113 +37,109 @@ func ResourceLoggingConfiguration() *schema.Resource {
 		UpdateWithoutTimeout: resourceLoggingConfigurationUpdate,
 		DeleteWithoutTimeout: resourceLoggingConfigurationDelete,
 
-		Importer: &schema.ResourceImporter{
-			StateContext: schema.ImportStatePassthroughContext,
-		},
-
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(5 * time.Minute),
 			Update: schema.DefaultTimeout(5 * time.Minute),
 			Delete: schema.DefaultTimeout(5 * time.Minute),
 		},
 
-		Schema: map[string]*schema.Schema{
-			"arn": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"destination_configuration": {
-				Type:     schema.TypeList,
-				MaxItems: 1,
-				MinItems: 1,
-				Optional: true,
-				Elem: &schema.Resource{
-					Schema: map[string]*schema.Schema{
-						"cloudwatch_logs": {
-							Type:     schema.TypeList,
-							MaxItems: 1,
-							Optional: true,
-							ExactlyOneOf: []string{
-								"destination_configuration.0.cloudwatch_logs",
-								"destination_configuration.0.firehose",
-								"destination_configuration.0.s3",
-							},
-							ConflictsWith: []string{
-								"destination_configuration.0.firehose",
-								"destination_configuration.0.s3",
-							},
-							Elem: &schema.Resource{
-								Schema: map[string]*schema.Schema{
-									"log_group_name": {
-										Type:         schema.TypeString,
-										Required:     true,
-										ValidateFunc: validation.StringMatch(regexache.MustCompile(`^[\.\-_/#A-Za-z0-9]{1,512}$`), "must contain only lowercase alphanumeric characters, hyphen, dot, underscore, forward slash, or hash sign, and between 1 and 512 characters"),
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrARN: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"destination_configuration": {
+					Type:     schema.TypeList,
+					MaxItems: 1,
+					MinItems: 1,
+					Optional: true,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							names.AttrCloudWatchLogs: {
+								Type:     schema.TypeList,
+								MaxItems: 1,
+								Optional: true,
+								ExactlyOneOf: []string{
+									"destination_configuration.0.cloudwatch_logs",
+									"destination_configuration.0.firehose",
+									"destination_configuration.0.s3",
+								},
+								ConflictsWith: []string{
+									"destination_configuration.0.firehose",
+									"destination_configuration.0.s3",
+								},
+								Elem: &schema.Resource{
+									Schema: map[string]*schema.Schema{
+										names.AttrLogGroupName: {
+											Type:         schema.TypeString,
+											Required:     true,
+											ValidateFunc: lazyvalidation.StringMatch(`^[0-9A-Za-z_./#-]{1,512}$`, "must contain only lowercase alphanumeric characters, hyphen, dot, underscore, forward slash, or hash sign, and between 1 and 512 characters"),
+										},
 									},
 								},
 							},
-						},
-						"firehose": {
-							Type:     schema.TypeList,
-							MaxItems: 1,
-							Optional: true,
-							ExactlyOneOf: []string{
-								"destination_configuration.0.cloudwatch_logs",
-								"destination_configuration.0.firehose",
-								"destination_configuration.0.s3",
-							},
-							ConflictsWith: []string{
-								"destination_configuration.0.cloudwatch_logs",
-								"destination_configuration.0.s3",
-							},
-							Elem: &schema.Resource{
-								Schema: map[string]*schema.Schema{
-									"delivery_stream_name": {
-										Type:         schema.TypeString,
-										Required:     true,
-										ValidateFunc: validation.StringMatch(regexache.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`), "must contain only lowercase alphanumeric characters, hyphen, dot, or underscore, and between 1 and 64 characters"),
+							"firehose": {
+								Type:     schema.TypeList,
+								MaxItems: 1,
+								Optional: true,
+								ExactlyOneOf: []string{
+									"destination_configuration.0.cloudwatch_logs",
+									"destination_configuration.0.firehose",
+									"destination_configuration.0.s3",
+								},
+								ConflictsWith: []string{
+									"destination_configuration.0.cloudwatch_logs",
+									"destination_configuration.0.s3",
+								},
+								Elem: &schema.Resource{
+									Schema: map[string]*schema.Schema{
+										"delivery_stream_name": {
+											Type:         schema.TypeString,
+											Required:     true,
+											ValidateFunc: lazyvalidation.StringMatch(`^[0-9A-Za-z_.-]{1,64}$`, "must contain only lowercase alphanumeric characters, hyphen, dot, or underscore, and between 1 and 64 characters"),
+										},
 									},
 								},
 							},
-						},
-						"s3": {
-							Type:     schema.TypeList,
-							MaxItems: 1,
-							Optional: true,
-							ExactlyOneOf: []string{
-								"destination_configuration.0.cloudwatch_logs",
-								"destination_configuration.0.firehose",
-								"destination_configuration.0.s3",
-							},
-							ConflictsWith: []string{
-								"destination_configuration.0.cloudwatch_logs",
-								"destination_configuration.0.firehose",
-							},
-							Elem: &schema.Resource{
-								Schema: map[string]*schema.Schema{
-									"bucket_name": {
-										Type:         schema.TypeString,
-										Required:     true,
-										ValidateFunc: validation.StringMatch(regexache.MustCompile(`^[a-z0-9-.]{3,63}$`), "must contain only lowercase alphanumeric characters, hyphen, or dot, and between 3 and 63 characters"),
+							"s3": {
+								Type:     schema.TypeList,
+								MaxItems: 1,
+								Optional: true,
+								ExactlyOneOf: []string{
+									"destination_configuration.0.cloudwatch_logs",
+									"destination_configuration.0.firehose",
+									"destination_configuration.0.s3",
+								},
+								ConflictsWith: []string{
+									"destination_configuration.0.cloudwatch_logs",
+									"destination_configuration.0.firehose",
+								},
+								Elem: &schema.Resource{
+									Schema: map[string]*schema.Schema{
+										names.AttrBucketName: {
+											Type:         schema.TypeString,
+											Required:     true,
+											ValidateFunc: lazyvalidation.StringMatch(`^[0-9a-z.-]{3,63}$`, "must contain only lowercase alphanumeric characters, hyphen, or dot, and between 3 and 63 characters"),
+										},
 									},
 								},
 							},
 						},
 					},
 				},
-			},
-			"state": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"name": {
-				Type:     schema.TypeString,
-				Optional: true,
-			},
-			names.AttrTags:    tftags.TagsSchema(),
-			names.AttrTagsAll: tftags.TagsSchemaComputed(),
+				names.AttrState: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				names.AttrName: {
+					Type:     schema.TypeString,
+					Optional: true,
+				},
+				names.AttrTags:    tftags.TagsSchema(),
+				names.AttrTagsAll: tftags.TagsSchemaOptionalComputedWarnShouldBeComputedOnly(),
+			}
 		},
-
-		CustomizeDiff: verify.SetTagsDiff,
 	}
 }
 
@@ -147,64 +147,70 @@ const (
 	ResNameLoggingConfiguration = "Logging Configuration"
 )
 
-func resourceLoggingConfigurationCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceLoggingConfigurationCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+
 	conn := meta.(*conns.AWSClient).IVSChatClient(ctx)
 
 	in := &ivschat.CreateLoggingConfigurationInput{
-		DestinationConfiguration: expandDestinationConfiguration(d.Get("destination_configuration").([]interface{})),
+		DestinationConfiguration: expandDestinationConfiguration(d.Get("destination_configuration").([]any)),
 		Tags:                     getTagsIn(ctx),
 	}
 
-	if v, ok := d.GetOk("name"); ok {
+	if v, ok := d.GetOk(names.AttrName); ok {
 		in.Name = aws.String(v.(string))
 	}
 
 	out, err := conn.CreateLoggingConfiguration(ctx, in)
 	if err != nil {
-		return create.DiagError(names.IVSChat, create.ErrActionCreating, ResNameLoggingConfiguration, d.Get("name").(string), err)
+		return create.AppendDiagError(diags, names.IVSChat, create.ErrActionCreating, ResNameLoggingConfiguration, d.Get(names.AttrName).(string), err)
 	}
 
 	if out == nil {
-		return create.DiagError(names.IVSChat, create.ErrActionCreating, ResNameLoggingConfiguration, d.Get("name").(string), errors.New("empty output"))
+		return create.AppendDiagError(diags, names.IVSChat, create.ErrActionCreating, ResNameLoggingConfiguration, d.Get(names.AttrName).(string), errors.New("empty output"))
 	}
 
 	d.SetId(aws.ToString(out.Arn))
 
 	if _, err := waitLoggingConfigurationCreated(ctx, conn, d.Id(), d.Timeout(schema.TimeoutCreate)); err != nil {
-		return create.DiagError(names.IVSChat, create.ErrActionWaitingForCreation, ResNameLoggingConfiguration, d.Id(), err)
+		return create.AppendDiagError(diags, names.IVSChat, create.ErrActionWaitingForCreation, ResNameLoggingConfiguration, d.Id(), err)
 	}
 
-	return resourceLoggingConfigurationRead(ctx, d, meta)
+	return append(diags, resourceLoggingConfigurationRead(ctx, d, meta)...)
 }
 
-func resourceLoggingConfigurationRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceLoggingConfigurationRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+
 	conn := meta.(*conns.AWSClient).IVSChatClient(ctx)
 
 	out, err := findLoggingConfigurationByID(ctx, conn, d.Id())
 
-	if !d.IsNewResource() && tfresource.NotFound(err) {
+	if !d.IsNewResource() && retry.NotFound(err) {
 		log.Printf("[WARN] IVSChat LoggingConfiguration (%s) not found, removing from state", d.Id())
 		d.SetId("")
-		return nil
+		return diags
 	}
 
 	if err != nil {
-		return create.DiagError(names.IVSChat, create.ErrActionReading, ResNameLoggingConfiguration, d.Id(), err)
+		return create.AppendDiagError(diags, names.IVSChat, create.ErrActionReading, ResNameLoggingConfiguration, d.Id(), err)
 	}
 
-	d.Set("arn", out.Arn)
+	d.Set(names.AttrARN, out.Arn)
 
 	if err := d.Set("destination_configuration", flattenDestinationConfiguration(out.DestinationConfiguration)); err != nil {
-		return create.DiagError(names.IVSChat, create.ErrActionSetting, ResNameLoggingConfiguration, d.Id(), err)
+		return create.AppendDiagError(diags, names.IVSChat, create.ErrActionSetting, ResNameLoggingConfiguration, d.Id(), err)
 	}
 
-	d.Set("name", out.Name)
-	d.Set("state", out.State)
+	d.Set(names.AttrName, out.Name)
+	d.Set(names.AttrState, out.State)
 
-	return nil
+	return diags
 }
 
-func resourceLoggingConfigurationUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceLoggingConfigurationUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+
 	conn := meta.(*conns.AWSClient).IVSChatClient(ctx)
 
 	update := false
@@ -213,34 +219,36 @@ func resourceLoggingConfigurationUpdate(ctx context.Context, d *schema.ResourceD
 		Identifier: aws.String(d.Id()),
 	}
 
-	if d.HasChanges("name") {
-		in.Name = aws.String(d.Get("name").(string))
+	if d.HasChanges(names.AttrName) {
+		in.Name = aws.String(d.Get(names.AttrName).(string))
 		update = true
 	}
 
 	if d.HasChanges("destination_configuration") {
-		in.DestinationConfiguration = expandDestinationConfiguration(d.Get("destination_configuration").([]interface{}))
+		in.DestinationConfiguration = expandDestinationConfiguration(d.Get("destination_configuration").([]any))
 		update = true
 	}
 
 	if !update {
-		return nil
+		return diags
 	}
 
 	log.Printf("[DEBUG] Updating IVSChat LoggingConfiguration (%s): %#v", d.Id(), in)
 	out, err := conn.UpdateLoggingConfiguration(ctx, in)
 	if err != nil {
-		return create.DiagError(names.IVSChat, create.ErrActionUpdating, ResNameLoggingConfiguration, d.Id(), err)
+		return create.AppendDiagError(diags, names.IVSChat, create.ErrActionUpdating, ResNameLoggingConfiguration, d.Id(), err)
 	}
 
 	if _, err := waitLoggingConfigurationUpdated(ctx, conn, aws.ToString(out.Arn), d.Timeout(schema.TimeoutUpdate)); err != nil {
-		return create.DiagError(names.IVSChat, create.ErrActionWaitingForUpdate, ResNameLoggingConfiguration, d.Id(), err)
+		return create.AppendDiagError(diags, names.IVSChat, create.ErrActionWaitingForUpdate, ResNameLoggingConfiguration, d.Id(), err)
 	}
 
-	return resourceLoggingConfigurationRead(ctx, d, meta)
+	return append(diags, resourceLoggingConfigurationRead(ctx, d, meta)...)
 }
 
-func resourceLoggingConfigurationDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceLoggingConfigurationDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+
 	conn := meta.(*conns.AWSClient).IVSChatClient(ctx)
 
 	log.Printf("[INFO] Deleting IVSChat LoggingConfiguration %s", d.Id())
@@ -250,31 +258,30 @@ func resourceLoggingConfigurationDelete(ctx context.Context, d *schema.ResourceD
 	})
 
 	if err != nil {
-		var nfe *types.ResourceNotFoundException
-		if errors.As(err, &nfe) {
-			return nil
+		if errs.IsA[*types.ResourceNotFoundException](err) {
+			return diags
 		}
 
-		return create.DiagError(names.IVSChat, create.ErrActionDeleting, ResNameLoggingConfiguration, d.Id(), err)
+		return create.AppendDiagError(diags, names.IVSChat, create.ErrActionDeleting, ResNameLoggingConfiguration, d.Id(), err)
 	}
 
 	if _, err := waitLoggingConfigurationDeleted(ctx, conn, d.Id(), d.Timeout(schema.TimeoutDelete)); err != nil {
-		return create.DiagError(names.IVSChat, create.ErrActionWaitingForDeletion, ResNameLoggingConfiguration, d.Id(), err)
+		return create.AppendDiagError(diags, names.IVSChat, create.ErrActionWaitingForDeletion, ResNameLoggingConfiguration, d.Id(), err)
 	}
 
-	return nil
+	return diags
 }
 
-func flattenDestinationConfiguration(apiObject types.DestinationConfiguration) []interface{} {
+func flattenDestinationConfiguration(apiObject types.DestinationConfiguration) []any {
 	if apiObject == nil {
-		return []interface{}{}
+		return []any{}
 	}
 
-	m := map[string]interface{}{}
+	m := map[string]any{}
 
 	switch v := apiObject.(type) {
 	case *types.DestinationConfigurationMemberCloudWatchLogs:
-		m["cloudwatch_logs"] = flattenCloudWatchDestinationConfiguration(v.Value)
+		m[names.AttrCloudWatchLogs] = flattenCloudWatchDestinationConfiguration(v.Value)
 
 	case *types.DestinationConfigurationMemberFirehose:
 		m["firehose"] = flattenFirehoseDestinationConfiguration(v.Value)
@@ -289,55 +296,55 @@ func flattenDestinationConfiguration(apiObject types.DestinationConfiguration) [
 		log.Println("union is nil or unknown type")
 	}
 
-	return []interface{}{m}
+	return []any{m}
 }
 
-func flattenCloudWatchDestinationConfiguration(apiObject types.CloudWatchLogsDestinationConfiguration) []interface{} {
-	m := map[string]interface{}{}
+func flattenCloudWatchDestinationConfiguration(apiObject types.CloudWatchLogsDestinationConfiguration) []any {
+	m := map[string]any{}
 
 	if v := apiObject.LogGroupName; v != nil {
-		m["log_group_name"] = aws.ToString(v)
+		m[names.AttrLogGroupName] = aws.ToString(v)
 	}
 
-	return []interface{}{m}
+	return []any{m}
 }
 
-func flattenFirehoseDestinationConfiguration(apiObject types.FirehoseDestinationConfiguration) []interface{} {
-	m := map[string]interface{}{}
+func flattenFirehoseDestinationConfiguration(apiObject types.FirehoseDestinationConfiguration) []any {
+	m := map[string]any{}
 
 	if v := apiObject.DeliveryStreamName; v != nil {
 		m["delivery_stream_name"] = aws.ToString(v)
 	}
 
-	return []interface{}{m}
+	return []any{m}
 }
 
-func flattenS3DestinationConfiguration(apiObject types.S3DestinationConfiguration) []interface{} {
-	m := map[string]interface{}{}
+func flattenS3DestinationConfiguration(apiObject types.S3DestinationConfiguration) []any {
+	m := map[string]any{}
 
 	if v := apiObject.BucketName; v != nil {
-		m["bucket_name"] = aws.ToString(v)
+		m[names.AttrBucketName] = aws.ToString(v)
 	}
 
-	return []interface{}{m}
+	return []any{m}
 }
 
-func expandDestinationConfiguration(vSettings []interface{}) types.DestinationConfiguration {
+func expandDestinationConfiguration(vSettings []any) types.DestinationConfiguration {
 	if len(vSettings) == 0 || vSettings[0] == nil {
 		return nil
 	}
 
-	tfMap := vSettings[0].(map[string]interface{})
+	tfMap := vSettings[0].(map[string]any)
 
-	if v, ok := tfMap["cloudwatch_logs"].([]interface{}); ok && len(v) > 0 {
+	if v, ok := tfMap[names.AttrCloudWatchLogs].([]any); ok && len(v) > 0 {
 		return &types.DestinationConfigurationMemberCloudWatchLogs{
 			Value: *expandCloudWatchLogsDestinationConfiguration(v),
 		}
-	} else if v, ok := tfMap["firehose"].([]interface{}); ok && len(v) > 0 {
+	} else if v, ok := tfMap["firehose"].([]any); ok && len(v) > 0 {
 		return &types.DestinationConfigurationMemberFirehose{
 			Value: *expandFirehouseDestinationConfiguration(v),
 		}
-	} else if v, ok := tfMap["s3"].([]interface{}); ok && len(v) > 0 {
+	} else if v, ok := tfMap["s3"].([]any); ok && len(v) > 0 {
 		return &types.DestinationConfigurationMemberS3{
 			Value: *expandS3DestinationConfiguration(v),
 		}
@@ -346,30 +353,30 @@ func expandDestinationConfiguration(vSettings []interface{}) types.DestinationCo
 	}
 }
 
-func expandCloudWatchLogsDestinationConfiguration(vSettings []interface{}) *types.CloudWatchLogsDestinationConfiguration {
+func expandCloudWatchLogsDestinationConfiguration(vSettings []any) *types.CloudWatchLogsDestinationConfiguration {
 	if len(vSettings) == 0 || vSettings[0] == nil {
 		return nil
 	}
 
 	a := &types.CloudWatchLogsDestinationConfiguration{}
 
-	tfMap := vSettings[0].(map[string]interface{})
+	tfMap := vSettings[0].(map[string]any)
 
-	if v, ok := tfMap["log_group_name"].(string); ok && v != "" {
+	if v, ok := tfMap[names.AttrLogGroupName].(string); ok && v != "" {
 		a.LogGroupName = aws.String(v)
 	}
 
 	return a
 }
 
-func expandFirehouseDestinationConfiguration(vSettings []interface{}) *types.FirehoseDestinationConfiguration {
+func expandFirehouseDestinationConfiguration(vSettings []any) *types.FirehoseDestinationConfiguration {
 	if len(vSettings) == 0 || vSettings[0] == nil {
 		return nil
 	}
 
 	a := &types.FirehoseDestinationConfiguration{}
 
-	tfMap := vSettings[0].(map[string]interface{})
+	tfMap := vSettings[0].(map[string]any)
 
 	if v, ok := tfMap["delivery_stream_name"].(string); ok && v != "" {
 		a.DeliveryStreamName = aws.String(v)
@@ -378,16 +385,16 @@ func expandFirehouseDestinationConfiguration(vSettings []interface{}) *types.Fir
 	return a
 }
 
-func expandS3DestinationConfiguration(vSettings []interface{}) *types.S3DestinationConfiguration {
+func expandS3DestinationConfiguration(vSettings []any) *types.S3DestinationConfiguration {
 	if len(vSettings) == 0 || vSettings[0] == nil {
 		return nil
 	}
 
 	a := &types.S3DestinationConfiguration{}
 
-	tfMap := vSettings[0].(map[string]interface{})
+	tfMap := vSettings[0].(map[string]any)
 
-	if v, ok := tfMap["bucket_name"].(string); ok && v != "" {
+	if v, ok := tfMap[names.AttrBucketName].(string); ok && v != "" {
 		a.BucketName = aws.String(v)
 	}
 

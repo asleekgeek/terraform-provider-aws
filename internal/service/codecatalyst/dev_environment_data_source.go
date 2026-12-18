@@ -1,5 +1,7 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package codecatalyst
 
@@ -22,93 +24,95 @@ func DataSourceDevEnvironment() *schema.Resource {
 
 		ReadWithoutTimeout: dataSourceDevEnvironmentRead,
 
-		Schema: map[string]*schema.Schema{
-			"alias": {
-				Type:     schema.TypeString,
-				Optional: true,
-			},
-			"creator_id": {
-				Type:     schema.TypeString,
-				Optional: true,
-			},
-			"env_id": {
-				Type:     schema.TypeString,
-				Required: true,
-			},
-			"ides": {
-				Type:     schema.TypeList,
-				Computed: true,
-				Elem: &schema.Resource{
-					Schema: map[string]*schema.Schema{
-						"name": {
-							Type:     schema.TypeString,
-							Computed: true,
-						},
-						"runtime": {
-							Type:     schema.TypeString,
-							Computed: true,
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrAlias: {
+					Type:     schema.TypeString,
+					Optional: true,
+				},
+				"creator_id": {
+					Type:     schema.TypeString,
+					Optional: true,
+				},
+				"env_id": {
+					Type:     schema.TypeString,
+					Required: true,
+				},
+				"ides": {
+					Type:     schema.TypeList,
+					Computed: true,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							names.AttrName: {
+								Type:     schema.TypeString,
+								Computed: true,
+							},
+							"runtime": {
+								Type:     schema.TypeString,
+								Computed: true,
+							},
 						},
 					},
 				},
-			},
-			"inactivity_timeout_minutes": {
-				Type:     schema.TypeInt,
-				Computed: true,
-			},
-			"instance_type": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"last_updated_time": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"persistent_storage": {
-				Type:     schema.TypeList,
-				Computed: true,
-				Elem: &schema.Resource{
-					Schema: map[string]*schema.Schema{
-						"size": {
-							Type:     schema.TypeInt,
-							Computed: true,
+				"inactivity_timeout_minutes": {
+					Type:     schema.TypeInt,
+					Computed: true,
+				},
+				names.AttrInstanceType: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				names.AttrLastUpdatedTime: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"persistent_storage": {
+					Type:     schema.TypeList,
+					Computed: true,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							names.AttrSize: {
+								Type:     schema.TypeInt,
+								Computed: true,
+							},
 						},
 					},
 				},
-			},
-			"project_name": {
-				Type:     schema.TypeString,
-				Required: true,
-			},
-			"repositories": {
-				Type:     schema.TypeList,
-				Optional: true,
-				MaxItems: 100,
-				Elem: &schema.Resource{
-					Schema: map[string]*schema.Schema{
-						"branch_name": {
-							Type:     schema.TypeString,
-							Computed: true,
-						},
-						"repository_name": {
-							Type:     schema.TypeString,
-							Computed: true,
+				"project_name": {
+					Type:     schema.TypeString,
+					Required: true,
+				},
+				"repositories": {
+					Type:     schema.TypeList,
+					Optional: true,
+					MaxItems: 100,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							"branch_name": {
+								Type:     schema.TypeString,
+								Computed: true,
+							},
+							names.AttrRepositoryName: {
+								Type:     schema.TypeString,
+								Computed: true,
+							},
 						},
 					},
 				},
-			},
-			"space_name": {
-				Type:     schema.TypeString,
-				Required: true,
-			},
-			"status": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"status_reason": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"tags": tftags.TagsSchemaComputed(),
+				"space_name": {
+					Type:     schema.TypeString,
+					Required: true,
+				},
+				names.AttrStatus: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				names.AttrStatusReason: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				names.AttrTags: tftags.TagsSchemaOptionalComputedWarnShouldBeComputedOnly(),
+			}
 		},
 	}
 }
@@ -117,7 +121,7 @@ const (
 	DSNameDevEnvironment = "Dev Environment Data Source"
 )
 
-func dataSourceDevEnvironmentRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func dataSourceDevEnvironmentRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	conn := meta.(*conns.AWSClient).CodeCatalystClient(ctx)
@@ -128,28 +132,28 @@ func dataSourceDevEnvironmentRead(ctx context.Context, d *schema.ResourceData, m
 
 	out, err := findDevEnvironmentByID(ctx, conn, env_id, spaceName, projectName)
 	if err != nil {
-		return append(diags, create.DiagError(names.CodeCatalyst, create.ErrActionReading, DSNameDevEnvironment, d.Id(), err)...)
+		return create.AppendDiagError(diags, names.CodeCatalyst, create.ErrActionReading, DSNameDevEnvironment, d.Id(), err)
 	}
 
 	d.SetId(aws.ToString(out.Id))
 
-	d.Set("alias", out.Alias)
+	d.Set(names.AttrAlias, out.Alias)
 	d.Set("creator_id", out.CreatorId)
 	d.Set("project_name", out.ProjectName)
 	d.Set("space_name", out.SpaceName)
-	d.Set("instance_type", out.InstanceType)
-	d.Set("last_updated_time", out.LastUpdatedTime.String())
+	d.Set(names.AttrInstanceType, out.InstanceType)
+	d.Set(names.AttrLastUpdatedTime, out.LastUpdatedTime.String())
 	d.Set("inactivity_timeout_minutes", out.InactivityTimeoutMinutes)
 	d.Set("persistent_storage", flattenPersistentStorage(out.PersistentStorage))
-	d.Set("status", out.Status)
-	d.Set("status_reason", out.StatusReason)
+	d.Set(names.AttrStatus, out.Status)
+	d.Set(names.AttrStatusReason, out.StatusReason)
 
 	if err := d.Set("ides", flattenIdes(out.Ides)); err != nil {
-		return append(diags, create.DiagError(names.CodeCatalyst, create.ErrActionSetting, ResNameDevEnvironment, d.Id(), err)...)
+		return create.AppendDiagError(diags, names.CodeCatalyst, create.ErrActionSetting, ResNameDevEnvironment, d.Id(), err)
 	}
 
 	if err := d.Set("repositories", flattenRepositories(out.Repositories)); err != nil {
-		return append(diags, create.DiagError(names.CodeCatalyst, create.ErrActionSetting, ResNameDevEnvironment, d.Id(), err)...)
+		return create.AppendDiagError(diags, names.CodeCatalyst, create.ErrActionSetting, ResNameDevEnvironment, d.Id(), err)
 	}
 
 	return diags

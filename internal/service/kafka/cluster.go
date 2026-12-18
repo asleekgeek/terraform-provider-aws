@@ -1,5 +1,7 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package kafka
 
@@ -7,17 +9,25 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/kafka"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
+	"github.com/YakDriver/regexache"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
+	"github.com/aws/aws-sdk-go-v2/service/kafka"
+	"github.com/aws/aws-sdk-go-v2/service/kafka/types"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/customdiff"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/enum"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
 	"github.com/hashicorp/terraform-provider-aws/internal/flex"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
+	"github.com/hashicorp/terraform-provider-aws/internal/semver"
 	tftags "github.com/hashicorp/terraform-provider-aws/internal/tags"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
 	"github.com/hashicorp/terraform-provider-aws/internal/verify"
@@ -26,16 +36,17 @@ import (
 
 // @SDKResource("aws_msk_cluster", name="Cluster")
 // @Tags(identifierAttribute="id")
-func ResourceCluster() *schema.Resource {
+// @ArnIdentity
+// @Testing(preIdentityVersion="v6.37.0")
+// @Testing(tagsTest=false)
+// @Testing(existsType="github.com/aws/aws-sdk-go-v2/service/kafka/types;awstypes;awstypes.ClusterInfo")
+// @Testing(preCheck="testAccPreCheck")
+func resourceCluster() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceClusterCreate,
 		ReadWithoutTimeout:   resourceClusterRead,
 		UpdateWithoutTimeout: resourceClusterUpdate,
 		DeleteWithoutTimeout: resourceClusterDelete,
-
-		Importer: &schema.ResourceImporter{
-			StateContext: schema.ImportStatePassthroughContext,
-		},
 
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(120 * time.Minute),
@@ -44,408 +55,230 @@ func ResourceCluster() *schema.Resource {
 		},
 
 		CustomizeDiff: customdiff.Sequence(
-			customdiff.ForceNewIfChange("kafka_version", func(_ context.Context, old, new, meta interface{}) bool {
-				return verify.SemVerLessThan(new.(string), old.(string))
+			customdiff.ForceNewIfChange("kafka_version", func(_ context.Context, old, new, meta any) bool {
+				return semver.LessThan(normalizeKafkaVersion(new.(string)), normalizeKafkaVersion(old.(string)))
 			}),
-			verify.SetTagsDiff,
+			customdiff.ForceNewIfChange("storage_mode", func(_ context.Context, old, new, meta any) bool {
+				return types.StorageMode(new.(string)) == types.StorageModeLocal
+			}),
 		),
 
-		Schema: map[string]*schema.Schema{
-			"arn": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"bootstrap_brokers": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"bootstrap_brokers_public_sasl_iam": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"bootstrap_brokers_public_sasl_scram": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"bootstrap_brokers_public_tls": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"bootstrap_brokers_sasl_iam": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"bootstrap_brokers_sasl_scram": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"bootstrap_brokers_tls": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"bootstrap_brokers_vpc_connectivity_sasl_iam": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"bootstrap_brokers_vpc_connectivity_sasl_scram": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"bootstrap_brokers_vpc_connectivity_tls": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"broker_node_group_info": {
-				Type:     schema.TypeList,
-				Required: true,
-				ForceNew: true,
-				MaxItems: 1,
-				Elem: &schema.Resource{
-					Schema: map[string]*schema.Schema{
-						"az_distribution": {
-							Type:         schema.TypeString,
-							Optional:     true,
-							ForceNew:     true,
-							Default:      kafka.BrokerAZDistributionDefault,
-							ValidateFunc: validation.StringInSlice(kafka.BrokerAZDistribution_Values(), false),
-						},
-						"client_subnets": {
-							Type:     schema.TypeSet,
-							Required: true,
-							ForceNew: true,
-							Elem: &schema.Schema{
-								Type: schema.TypeString,
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrARN: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"bootstrap_brokers": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"bootstrap_brokers_public_sasl_iam": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"bootstrap_brokers_public_sasl_scram": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"bootstrap_brokers_public_tls": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"bootstrap_brokers_sasl_iam": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"bootstrap_brokers_sasl_scram": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"bootstrap_brokers_tls": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"bootstrap_brokers_vpc_connectivity_sasl_iam": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"bootstrap_brokers_vpc_connectivity_sasl_scram": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"bootstrap_brokers_vpc_connectivity_tls": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"bootstrap_brokers_ipv6": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"bootstrap_brokers_sasl_iam_ipv6": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"bootstrap_brokers_sasl_scram_ipv6": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"bootstrap_brokers_tls_ipv6": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"broker_node_group_info": {
+					Type:     schema.TypeList,
+					Required: true,
+					ForceNew: true,
+					MaxItems: 1,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							"az_distribution": {
+								Type:             schema.TypeString,
+								Optional:         true,
+								ForceNew:         true,
+								Default:          types.BrokerAZDistributionDefault,
+								ValidateDiagFunc: enum.Validate[types.BrokerAZDistribution](),
 							},
-						},
-						"connectivity_info": {
-							Type:     schema.TypeList,
-							Optional: true,
-							Computed: true,
-							MaxItems: 1,
-							Elem: &schema.Resource{
-								Schema: map[string]*schema.Schema{
-									"vpc_connectivity": {
-										Type:     schema.TypeList,
-										Optional: true,
-										Computed: true,
-										MaxItems: 1,
-										Elem: &schema.Resource{
-											Schema: map[string]*schema.Schema{
-												"client_authentication": {
-													Type:     schema.TypeList,
-													Optional: true,
-													Computed: true,
-													MaxItems: 1,
-													Elem: &schema.Resource{
-														Schema: map[string]*schema.Schema{
-															"sasl": {
-																Type:     schema.TypeList,
-																Optional: true,
-																Computed: true,
-																MaxItems: 1,
-																Elem: &schema.Resource{
-																	Schema: map[string]*schema.Schema{
-																		"iam": {
-																			Type:     schema.TypeBool,
-																			Optional: true,
-																			Computed: true,
-																		},
-																		"scram": {
-																			Type:     schema.TypeBool,
-																			Optional: true,
-																			Computed: true,
+							"client_subnets": {
+								Type:     schema.TypeSet,
+								Required: true,
+								ForceNew: true,
+								Elem: &schema.Schema{
+									Type: schema.TypeString,
+								},
+							},
+							"connectivity_info": {
+								Type:     schema.TypeList,
+								Optional: true,
+								Computed: true,
+								MaxItems: 1,
+								Elem: &schema.Resource{
+									Schema: map[string]*schema.Schema{
+										"network_type": {
+											Type:             schema.TypeString,
+											Optional:         true,
+											Computed:         true,
+											ValidateDiagFunc: enum.Validate[types.NetworkType](),
+										},
+										"vpc_connectivity": {
+											Type:     schema.TypeList,
+											Optional: true,
+											Computed: true,
+											MaxItems: 1,
+											Elem: &schema.Resource{
+												Schema: map[string]*schema.Schema{
+													"client_authentication": {
+														Type:     schema.TypeList,
+														Optional: true,
+														Computed: true,
+														MaxItems: 1,
+														Elem: &schema.Resource{
+															Schema: map[string]*schema.Schema{
+																"sasl": {
+																	Type:     schema.TypeList,
+																	Optional: true,
+																	Computed: true,
+																	MaxItems: 1,
+																	Elem: &schema.Resource{
+																		Schema: map[string]*schema.Schema{
+																			"iam": {
+																				Type:     schema.TypeBool,
+																				Optional: true,
+																				Computed: true,
+																			},
+																			"scram": {
+																				Type:     schema.TypeBool,
+																				Optional: true,
+																				Computed: true,
+																			},
 																		},
 																	},
 																},
-															},
-															"tls": {
-																Type:     schema.TypeBool,
-																Optional: true,
-																Computed: true,
+																"tls": {
+																	Type:     schema.TypeBool,
+																	Optional: true,
+																	Computed: true,
+																},
 															},
 														},
+													},
+												},
+											},
+										},
+										"public_access": {
+											Type:     schema.TypeList,
+											Optional: true,
+											Computed: true,
+											MaxItems: 1,
+											Elem: &schema.Resource{
+												Schema: map[string]*schema.Schema{
+													names.AttrType: {
+														Type:             schema.TypeString,
+														Optional:         true,
+														Computed:         true,
+														ValidateDiagFunc: enum.Validate[publicAccessType](),
 													},
 												},
 											},
 										},
 									},
-									"public_access": {
-										Type:     schema.TypeList,
-										Optional: true,
-										Computed: true,
-										MaxItems: 1,
-										Elem: &schema.Resource{
-											Schema: map[string]*schema.Schema{
-												"type": {
-													Type:         schema.TypeString,
-													Optional:     true,
-													Computed:     true,
-													ValidateFunc: validation.StringInSlice(PublicAccessType_Values(), false),
-												},
-											},
-										},
-									},
 								},
 							},
-						},
-						"instance_type": {
-							Type:     schema.TypeString,
-							Required: true,
-						},
-						"security_groups": {
-							Type:     schema.TypeSet,
-							Required: true,
-							ForceNew: true,
-							Elem: &schema.Schema{
-								Type: schema.TypeString,
+							names.AttrInstanceType: {
+								Type:     schema.TypeString,
+								Required: true,
 							},
-						},
-						"storage_info": {
-							Type:     schema.TypeList,
-							Optional: true,
-							Computed: true,
-							MaxItems: 1,
-							Elem: &schema.Resource{
-								Schema: map[string]*schema.Schema{
-									"ebs_storage_info": {
-										Type:     schema.TypeList,
-										Optional: true,
-										MaxItems: 1,
-										Elem: &schema.Resource{
-											Schema: map[string]*schema.Schema{
-												"provisioned_throughput": {
-													Type:     schema.TypeList,
-													Optional: true,
-													MaxItems: 1,
-													Elem: &schema.Resource{
-														Schema: map[string]*schema.Schema{
-															// This feature is available for
-															// storage volume larger than 10 GiB and
-															// broker types kafka.m5.4xlarge and larger.
-															"enabled": {
-																Type:     schema.TypeBool,
-																Optional: true,
-															},
-															// Minimum and maximum for this varies between broker type
-															// https://docs.aws.amazon.com/msk/latest/developerguide/msk-provision-throughput.html
-															"volume_throughput": {
-																Type:         schema.TypeInt,
-																Optional:     true,
-																ValidateFunc: validation.IntBetween(250, 2375),
+							names.AttrSecurityGroups: {
+								Type:     schema.TypeSet,
+								Required: true,
+								ForceNew: true,
+								Elem: &schema.Schema{
+									Type: schema.TypeString,
+								},
+							},
+							"storage_info": {
+								Type:     schema.TypeList,
+								Optional: true,
+								Computed: true,
+								MaxItems: 1,
+								Elem: &schema.Resource{
+									Schema: map[string]*schema.Schema{
+										"ebs_storage_info": {
+											Type:     schema.TypeList,
+											Optional: true,
+											MaxItems: 1,
+											Elem: &schema.Resource{
+												Schema: map[string]*schema.Schema{
+													"provisioned_throughput": {
+														Type:             schema.TypeList,
+														Optional:         true,
+														MaxItems:         1,
+														DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
+														Elem: &schema.Resource{
+															Schema: map[string]*schema.Schema{
+																// This feature is available for
+																// storage volume larger than 10 GiB and
+																// broker types kafka.m5.4xlarge and larger.
+																names.AttrEnabled: {
+																	Type:     schema.TypeBool,
+																	Optional: true,
+																},
+																// Minimum and maximum for this varies between broker type
+																// https://docs.aws.amazon.com/msk/latest/developerguide/msk-provision-throughput.html
+																"volume_throughput": {
+																	Type:         schema.TypeInt,
+																	Optional:     true,
+																	ValidateFunc: validation.IntBetween(250, 2375),
+																},
 															},
 														},
 													},
-												},
-												"volume_size": {
-													Type:     schema.TypeInt,
-													Optional: true,
-													// https://docs.aws.amazon.com/msk/1.0/apireference/clusters.html#clusters-model-ebsstorageinfo
-													ValidateFunc: validation.IntBetween(1, 16384),
-												},
-											},
-										},
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-			"client_authentication": {
-				Type:     schema.TypeList,
-				Optional: true,
-				MaxItems: 1,
-				Elem: &schema.Resource{
-					Schema: map[string]*schema.Schema{
-						"sasl": {
-							Type:     schema.TypeList,
-							Optional: true,
-							MaxItems: 1,
-							Elem: &schema.Resource{
-								Schema: map[string]*schema.Schema{
-									"iam": {
-										Type:     schema.TypeBool,
-										Optional: true,
-									},
-									"scram": {
-										Type:     schema.TypeBool,
-										Optional: true,
-									},
-								},
-							},
-						},
-						"tls": {
-							Type:     schema.TypeList,
-							Optional: true,
-							MaxItems: 1,
-							Elem: &schema.Resource{
-								Schema: map[string]*schema.Schema{
-									"certificate_authority_arns": {
-										Type:     schema.TypeSet,
-										Optional: true,
-										Elem: &schema.Schema{
-											Type:         schema.TypeString,
-											ValidateFunc: verify.ValidARN,
-										},
-									},
-								},
-							},
-						},
-						"unauthenticated": {
-							Type:     schema.TypeBool,
-							Optional: true,
-						},
-					},
-				},
-			},
-			"cluster_name": {
-				Type:         schema.TypeString,
-				Required:     true,
-				ForceNew:     true,
-				ValidateFunc: validation.StringLenBetween(1, 64),
-			},
-			"configuration_info": {
-				Type:             schema.TypeList,
-				Optional:         true,
-				DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
-				MaxItems:         1,
-				Elem: &schema.Resource{
-					Schema: map[string]*schema.Schema{
-						"arn": {
-							Type:         schema.TypeString,
-							Required:     true,
-							ValidateFunc: verify.ValidARN,
-						},
-						"revision": {
-							Type:         schema.TypeInt,
-							Required:     true,
-							ValidateFunc: validation.IntAtLeast(0),
-						},
-					},
-				},
-			},
-			"current_version": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"encryption_info": {
-				Type:     schema.TypeList,
-				Optional: true,
-				ForceNew: true,
-				MaxItems: 1,
-				Elem: &schema.Resource{
-					Schema: map[string]*schema.Schema{
-						"encryption_at_rest_kms_key_arn": {
-							Type:         schema.TypeString,
-							Optional:     true,
-							Computed:     true,
-							ForceNew:     true,
-							ValidateFunc: verify.ValidARN,
-						},
-						"encryption_in_transit": {
-							Type:     schema.TypeList,
-							Optional: true,
-							MaxItems: 1,
-							Elem: &schema.Resource{
-								Schema: map[string]*schema.Schema{
-									"client_broker": {
-										Type:         schema.TypeString,
-										Optional:     true,
-										Default:      kafka.ClientBrokerTls,
-										ValidateFunc: validation.StringInSlice(kafka.ClientBroker_Values(), false),
-									},
-									"in_cluster": {
-										Type:     schema.TypeBool,
-										Optional: true,
-										ForceNew: true,
-										Default:  true,
-									},
-								},
-							},
-							DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
-						},
-					},
-				},
-				DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
-			},
-			"enhanced_monitoring": {
-				Type:         schema.TypeString,
-				Optional:     true,
-				Default:      kafka.EnhancedMonitoringDefault,
-				ValidateFunc: validation.StringInSlice(kafka.EnhancedMonitoring_Values(), true),
-			},
-			"kafka_version": {
-				Type:         schema.TypeString,
-				Required:     true,
-				ValidateFunc: validation.StringLenBetween(1, 64),
-			},
-			"logging_info": {
-				Type:             schema.TypeList,
-				Optional:         true,
-				DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
-				MaxItems:         1,
-				Elem: &schema.Resource{
-					Schema: map[string]*schema.Schema{
-						"broker_logs": {
-							Type:     schema.TypeList,
-							Required: true,
-							MaxItems: 1,
-							Elem: &schema.Resource{
-								Schema: map[string]*schema.Schema{
-									"cloudwatch_logs": {
-										Type:             schema.TypeList,
-										Optional:         true,
-										DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
-										MaxItems:         1,
-										Elem: &schema.Resource{
-											Schema: map[string]*schema.Schema{
-												"enabled": {
-													Type:     schema.TypeBool,
-													Required: true,
-												},
-												"log_group": {
-													Type:     schema.TypeString,
-													Optional: true,
-												},
-											},
-										},
-									},
-									"firehose": {
-										Type:             schema.TypeList,
-										Optional:         true,
-										DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
-										MaxItems:         1,
-										Elem: &schema.Resource{
-											Schema: map[string]*schema.Schema{
-												"delivery_stream": {
-													Type:     schema.TypeString,
-													Optional: true,
-												},
-												"enabled": {
-													Type:     schema.TypeBool,
-													Required: true,
-												},
-											},
-										},
-									},
-									"s3": {
-										Type:             schema.TypeList,
-										Optional:         true,
-										DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
-										MaxItems:         1,
-										Elem: &schema.Resource{
-											Schema: map[string]*schema.Schema{
-												"bucket": {
-													Type:     schema.TypeString,
-													Optional: true,
-												},
-												"enabled": {
-													Type:     schema.TypeBool,
-													Required: true,
-												},
-												"prefix": {
-													Type:     schema.TypeString,
-													Optional: true,
+													names.AttrVolumeSize: {
+														Type:     schema.TypeInt,
+														Optional: true,
+														// https://docs.aws.amazon.com/msk/1.0/apireference/clusters.html#clusters-model-ebsstorageinfo
+														ValidateFunc: validation.IntBetween(1, 16384),
+													},
 												},
 											},
 										},
@@ -455,48 +288,211 @@ func ResourceCluster() *schema.Resource {
 						},
 					},
 				},
-			},
-			"number_of_broker_nodes": {
-				Type:     schema.TypeInt,
-				Required: true,
-			},
-			"open_monitoring": {
-				Type:             schema.TypeList,
-				Optional:         true,
-				DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
-				MaxItems:         1,
-				Elem: &schema.Resource{
-					Schema: map[string]*schema.Schema{
-						"prometheus": {
-							Type:     schema.TypeList,
-							Required: true,
-							MaxItems: 1,
-							Elem: &schema.Resource{
-								Schema: map[string]*schema.Schema{
-									"jmx_exporter": {
-										Type:             schema.TypeList,
-										Optional:         true,
-										DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
-										MaxItems:         1,
-										Elem: &schema.Resource{
-											Schema: map[string]*schema.Schema{
-												"enabled_in_broker": {
-													Type:     schema.TypeBool,
-													Required: true,
-												},
+				"client_authentication": {
+					Type:     schema.TypeList,
+					Optional: true,
+					MaxItems: 1,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							"sasl": {
+								Type:             schema.TypeList,
+								Optional:         true,
+								MaxItems:         1,
+								DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
+								Elem: &schema.Resource{
+									Schema: map[string]*schema.Schema{
+										"iam": {
+											Type:     schema.TypeBool,
+											Optional: true,
+										},
+										"scram": {
+											Type:     schema.TypeBool,
+											Optional: true,
+										},
+									},
+								},
+							},
+							"tls": {
+								Type:             schema.TypeList,
+								Optional:         true,
+								MaxItems:         1,
+								DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
+								Elem: &schema.Resource{
+									Schema: map[string]*schema.Schema{
+										"certificate_authority_arns": {
+											Type:     schema.TypeSet,
+											Optional: true,
+											Elem: &schema.Schema{
+												Type:         schema.TypeString,
+												ValidateFunc: verify.ValidARN,
 											},
 										},
 									},
-									"node_exporter": {
-										Type:             schema.TypeList,
-										Optional:         true,
-										DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
-										MaxItems:         1,
-										Elem: &schema.Resource{
-											Schema: map[string]*schema.Schema{
-												"enabled_in_broker": {
-													Type:     schema.TypeBool,
-													Required: true,
+								},
+							},
+							"unauthenticated": {
+								Type:     schema.TypeBool,
+								Optional: true,
+							},
+						},
+					},
+				},
+				names.AttrClusterName: {
+					Type:         schema.TypeString,
+					Required:     true,
+					ForceNew:     true,
+					ValidateFunc: validation.StringLenBetween(1, 64),
+				},
+				"cluster_uuid": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"configuration_info": {
+					Type:     schema.TypeList,
+					Optional: true,
+					MaxItems: 1,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							names.AttrARN: {
+								Type:         schema.TypeString,
+								Required:     true,
+								ValidateFunc: verify.ValidARN,
+							},
+							"revision": {
+								Type:         schema.TypeInt,
+								Required:     true,
+								ValidateFunc: validation.IntAtLeast(0),
+							},
+						},
+					},
+				},
+				"current_version": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"customer_action_status": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"encryption_info": {
+					Type:     schema.TypeList,
+					Optional: true,
+					ForceNew: true,
+					MaxItems: 1,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							"encryption_at_rest_kms_key_arn": {
+								Type:         schema.TypeString,
+								Optional:     true,
+								Computed:     true,
+								ForceNew:     true,
+								ValidateFunc: verify.ValidARN,
+							},
+							"encryption_in_transit": {
+								Type:     schema.TypeList,
+								Optional: true,
+								MaxItems: 1,
+								Elem: &schema.Resource{
+									Schema: map[string]*schema.Schema{
+										"client_broker": {
+											Type:             schema.TypeString,
+											Optional:         true,
+											Default:          types.ClientBrokerTls,
+											ValidateDiagFunc: enum.Validate[types.ClientBroker](),
+										},
+										"in_cluster": {
+											Type:     schema.TypeBool,
+											Optional: true,
+											ForceNew: true,
+											Default:  true,
+										},
+									},
+								},
+								DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
+							},
+						},
+					},
+					DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
+				},
+				"enhanced_monitoring": {
+					Type:             schema.TypeString,
+					Optional:         true,
+					Default:          types.EnhancedMonitoringDefault,
+					ValidateDiagFunc: enum.Validate[types.EnhancedMonitoring](),
+				},
+				"kafka_version": {
+					Type:         schema.TypeString,
+					Required:     true,
+					ValidateFunc: validation.StringLenBetween(1, 64),
+				},
+				"logging_info": {
+					Type:             schema.TypeList,
+					Optional:         true,
+					DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
+					MaxItems:         1,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							"broker_logs": {
+								Type:     schema.TypeList,
+								Required: true,
+								MaxItems: 1,
+								Elem: &schema.Resource{
+									Schema: map[string]*schema.Schema{
+										names.AttrCloudWatchLogs: {
+											Type:             schema.TypeList,
+											Optional:         true,
+											DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
+											MaxItems:         1,
+											Elem: &schema.Resource{
+												Schema: map[string]*schema.Schema{
+													names.AttrEnabled: {
+														Type:     schema.TypeBool,
+														Required: true,
+													},
+													"log_group": {
+														Type:     schema.TypeString,
+														Optional: true,
+													},
+												},
+											},
+										},
+										"firehose": {
+											Type:             schema.TypeList,
+											Optional:         true,
+											DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
+											MaxItems:         1,
+											Elem: &schema.Resource{
+												Schema: map[string]*schema.Schema{
+													"delivery_stream": {
+														Type:     schema.TypeString,
+														Optional: true,
+													},
+													names.AttrEnabled: {
+														Type:     schema.TypeBool,
+														Required: true,
+													},
+												},
+											},
+										},
+										"s3": {
+											Type:             schema.TypeList,
+											Optional:         true,
+											DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
+											MaxItems:         1,
+											Elem: &schema.Resource{
+												Schema: map[string]*schema.Schema{
+													names.AttrBucket: {
+														Type:     schema.TypeString,
+														Optional: true,
+													},
+													names.AttrEnabled: {
+														Type:     schema.TypeBool,
+														Required: true,
+													},
+													names.AttrPrefix: {
+														Type:     schema.TypeString,
+														Optional: true,
+													},
 												},
 											},
 										},
@@ -506,425 +502,548 @@ func ResourceCluster() *schema.Resource {
 						},
 					},
 				},
-			},
-			"storage_mode": {
-				Type:         schema.TypeString,
-				Optional:     true,
-				Computed:     true,
-				ValidateFunc: validation.StringInSlice(kafka.StorageMode_Values(), true),
-			},
-			names.AttrTags:    tftags.TagsSchema(),
-			names.AttrTagsAll: tftags.TagsSchemaComputed(),
-			"zookeeper_connect_string": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"zookeeper_connect_string_tls": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
+				"number_of_broker_nodes": {
+					Type:     schema.TypeInt,
+					Required: true,
+				},
+				"open_monitoring": {
+					Type:             schema.TypeList,
+					Optional:         true,
+					DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
+					MaxItems:         1,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							"prometheus": {
+								Type:     schema.TypeList,
+								Required: true,
+								MaxItems: 1,
+								Elem: &schema.Resource{
+									Schema: map[string]*schema.Schema{
+										"jmx_exporter": {
+											Type:             schema.TypeList,
+											Optional:         true,
+											DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
+											MaxItems:         1,
+											Elem: &schema.Resource{
+												Schema: map[string]*schema.Schema{
+													"enabled_in_broker": {
+														Type:     schema.TypeBool,
+														Required: true,
+													},
+												},
+											},
+										},
+										"node_exporter": {
+											Type:             schema.TypeList,
+											Optional:         true,
+											DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
+											MaxItems:         1,
+											Elem: &schema.Resource{
+												Schema: map[string]*schema.Schema{
+													"enabled_in_broker": {
+														Type:     schema.TypeBool,
+														Required: true,
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				"rebalancing": {
+					Type:             schema.TypeList,
+					Optional:         true,
+					Computed:         true,
+					DiffSuppressFunc: verify.SuppressMissingOptionalConfigurationBlock,
+					MaxItems:         1,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							names.AttrStatus: {
+								Type:             schema.TypeString,
+								Required:         true,
+								ValidateDiagFunc: enum.Validate[types.RebalancingStatus](),
+							},
+						},
+					},
+				},
+				"storage_mode": {
+					Type:             schema.TypeString,
+					Optional:         true,
+					Computed:         true,
+					ValidateDiagFunc: enum.Validate[types.StorageMode](),
+				},
+				names.AttrTags:    tftags.TagsSchema(),
+				names.AttrTagsAll: tftags.TagsSchemaOptionalComputedWarnShouldBeComputedOnly(),
+				"zookeeper_connect_string": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"zookeeper_connect_string_tls": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+			}
 		},
 	}
 }
 
-func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).KafkaConn(ctx)
+func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).KafkaClient(ctx)
 
-	name := d.Get("cluster_name").(string)
-	input := &kafka.CreateClusterInput{
+	name := d.Get(names.AttrClusterName).(string)
+	input := kafka.CreateClusterInput{
 		ClusterName:         aws.String(name),
 		KafkaVersion:        aws.String(d.Get("kafka_version").(string)),
-		NumberOfBrokerNodes: aws.Int64(int64(d.Get("number_of_broker_nodes").(int))),
+		NumberOfBrokerNodes: aws.Int32(int32(d.Get("number_of_broker_nodes").(int))),
 		Tags:                getTagsIn(ctx),
 	}
 
-	var vpcConnectivity *kafka.VpcConnectivity
-	if v, ok := d.GetOk("broker_node_group_info"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
-		input.BrokerNodeGroupInfo = expandBrokerNodeGroupInfo(v.([]interface{})[0].(map[string]interface{}))
+	var vpcConnectivity *types.VpcConnectivity
+	var networkType types.NetworkType
+	if v, ok := d.GetOk("broker_node_group_info"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+		input.BrokerNodeGroupInfo = expandBrokerNodeGroupInfo(v.([]any)[0].(map[string]any))
 		// "BadRequestException: When creating a cluster, all vpcConnectivity auth schemes must be disabled (‘enabled’ : false). You can enable auth schemes after the cluster is created"
 		if input.BrokerNodeGroupInfo != nil && input.BrokerNodeGroupInfo.ConnectivityInfo != nil {
 			vpcConnectivity = input.BrokerNodeGroupInfo.ConnectivityInfo.VpcConnectivity
 			input.BrokerNodeGroupInfo.ConnectivityInfo.VpcConnectivity = nil
+
+			networkType = input.BrokerNodeGroupInfo.ConnectivityInfo.NetworkType
+			input.BrokerNodeGroupInfo.ConnectivityInfo.NetworkType = types.NetworkTypeIpv4
 		}
 	}
 
-	if v, ok := d.GetOk("client_authentication"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
-		input.ClientAuthentication = expandClientAuthentication(v.([]interface{})[0].(map[string]interface{}))
+	if v, ok := d.GetOk("client_authentication"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+		input.ClientAuthentication = expandClientAuthentication(v.([]any)[0].(map[string]any))
 	}
 
-	if v, ok := d.GetOk("configuration_info"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
-		input.ConfigurationInfo = expandConfigurationInfo(v.([]interface{})[0].(map[string]interface{}))
+	if v, ok := d.GetOk("configuration_info"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+		input.ConfigurationInfo = expandConfigurationInfo(v.([]any)[0].(map[string]any))
 	}
 
-	if v, ok := d.GetOk("encryption_info"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
-		input.EncryptionInfo = expandEncryptionInfo(v.([]interface{})[0].(map[string]interface{}))
+	if v, ok := d.GetOk("encryption_info"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+		input.EncryptionInfo = expandEncryptionInfo(v.([]any)[0].(map[string]any))
 	}
 
 	if v, ok := d.GetOk("enhanced_monitoring"); ok {
-		input.EnhancedMonitoring = aws.String(v.(string))
+		input.EnhancedMonitoring = types.EnhancedMonitoring(v.(string))
 	}
 
-	if v, ok := d.GetOk("logging_info"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
-		input.LoggingInfo = expandLoggingInfo(v.([]interface{})[0].(map[string]interface{}))
+	if v, ok := d.GetOk("logging_info"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+		input.LoggingInfo = expandLoggingInfo(v.([]any)[0].(map[string]any))
 	}
 
-	if v, ok := d.GetOk("open_monitoring"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
-		input.OpenMonitoring = expandOpenMonitoringInfo(v.([]interface{})[0].(map[string]interface{}))
+	if v, ok := d.GetOk("open_monitoring"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+		input.OpenMonitoring = expandOpenMonitoringInfo(v.([]any)[0].(map[string]any))
+	}
+
+	if v, ok := d.GetOk("rebalancing"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+		input.Rebalancing = expandRebalancing(v.([]any)[0].(map[string]any))
 	}
 
 	if v, ok := d.GetOk("storage_mode"); ok {
-		input.StorageMode = aws.String(v.(string))
+		input.StorageMode = types.StorageMode(v.(string))
 	}
 
-	output, err := conn.CreateClusterWithContext(ctx, input)
+	output, err := conn.CreateCluster(ctx, &input)
 
 	if err != nil {
-		return diag.Errorf("creating MSK Cluster (%s): %s", name, err)
+		return sdkdiag.AppendErrorf(diags, "creating MSK Cluster (%s): %s", name, err)
 	}
 
-	d.SetId(aws.StringValue(output.ClusterArn))
+	d.SetId(aws.ToString(output.ClusterArn))
 
-	cluster, err := waitClusterCreated(ctx, conn, d.Id(), d.Timeout(schema.TimeoutCreate))
+	_, err = waitClusterCreated(ctx, conn, d.Id(), d.Timeout(schema.TimeoutCreate))
 
 	if err != nil {
-		return diag.Errorf("waiting for MSK Cluster (%s) create: %s", d.Id(), err)
+		return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) create: %s", d.Id(), err)
+	}
+
+	if err := refreshClusterVersion(ctx, d, meta); err != nil {
+		return sdkdiag.AppendFromErr(diags, err)
 	}
 
 	if vpcConnectivity != nil {
-		input := &kafka.UpdateConnectivityInput{
+		input := kafka.UpdateConnectivityInput{
 			ClusterArn: aws.String(d.Id()),
-			ConnectivityInfo: &kafka.ConnectivityInfo{
+			ConnectivityInfo: &types.ConnectivityInfo{
 				VpcConnectivity: vpcConnectivity,
 			},
-			CurrentVersion: cluster.CurrentVersion,
+			CurrentVersion: aws.String(d.Get("current_version").(string)),
 		}
 
-		output, err := conn.UpdateConnectivityWithContext(ctx, input)
+		output, err := conn.UpdateConnectivity(ctx, &input)
 
 		if err != nil {
-			return diag.Errorf("updating MSK Cluster (%s) broker connectivity: %s", d.Id(), err)
+			return sdkdiag.AppendErrorf(diags, "updating MSK Cluster (%s) broker connectivity: %s", d.Id(), err)
 		}
 
-		clusterOperationARN := aws.StringValue(output.ClusterOperationArn)
+		clusterOperationARN := aws.ToString(output.ClusterOperationArn)
 
 		if _, err := waitClusterOperationCompleted(ctx, conn, clusterOperationARN, d.Timeout(schema.TimeoutCreate)); err != nil {
-			return diag.Errorf("waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
+			return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
+		}
+
+		if err := refreshClusterVersion(ctx, d, meta); err != nil {
+			return sdkdiag.AppendFromErr(diags, err)
 		}
 	}
 
-	return resourceClusterRead(ctx, d, meta)
+	if networkType != "" && networkType != types.NetworkTypeIpv4 {
+		input := kafka.UpdateConnectivityInput{
+			ClusterArn: aws.String(d.Id()),
+			ConnectivityInfo: &types.ConnectivityInfo{
+				NetworkType: networkType,
+			},
+			CurrentVersion: aws.String(d.Get("current_version").(string)),
+		}
+		output, err := conn.UpdateConnectivity(ctx, &input)
+
+		if err != nil {
+			return sdkdiag.AppendErrorf(diags, "updating MSK Cluster (%s) broker connectivity: %s", d.Id(), err)
+		}
+
+		clusterOperationARN := aws.ToString(output.ClusterOperationArn)
+
+		if _, err := waitClusterOperationCompleted(ctx, conn, clusterOperationARN, d.Timeout(schema.TimeoutCreate)); err != nil {
+			return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
+		}
+	}
+
+	return append(diags, resourceClusterRead(ctx, d, meta)...)
 }
 
-func resourceClusterRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).KafkaConn(ctx)
+func resourceClusterRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).KafkaClient(ctx)
 
-	cluster, err := FindClusterByARN(ctx, conn, d.Id())
+	cluster, err := findClusterByARN(ctx, conn, d.Id())
 
-	if !d.IsNewResource() && tfresource.NotFound(err) {
+	if !d.IsNewResource() && retry.NotFound(err) {
 		log.Printf("[WARN] MSK Cluster (%s) not found, removing from state", d.Id())
 		d.SetId("")
-		return nil
+		return diags
 	}
 
 	if err != nil {
-		return diag.Errorf("reading MSK Cluster (%s): %s", d.Id(), err)
+		return sdkdiag.AppendErrorf(diags, "reading MSK Cluster (%s): %s", d.Id(), err)
 	}
 
-	output, err := conn.GetBootstrapBrokersWithContext(ctx, &kafka.GetBootstrapBrokersInput{
-		ClusterArn: aws.String(d.Id()),
-	})
+	outputGBB, err := findBootstrapBrokersByARN(ctx, conn, d.Id())
 
 	if err != nil {
-		return diag.Errorf("reading MSK Cluster (%s) bootstrap brokers: %s", d.Id(), err)
+		return sdkdiag.AppendErrorf(diags, "reading MSK Cluster (%s) bootstrap brokers: %s", d.Id(), err)
 	}
 
-	d.Set("arn", cluster.ClusterArn)
-	d.Set("bootstrap_brokers", SortEndpointsString(aws.StringValue(output.BootstrapBrokerString)))
-	d.Set("bootstrap_brokers_public_sasl_iam", SortEndpointsString(aws.StringValue(output.BootstrapBrokerStringPublicSaslIam)))
-	d.Set("bootstrap_brokers_public_sasl_scram", SortEndpointsString(aws.StringValue(output.BootstrapBrokerStringPublicSaslScram)))
-	d.Set("bootstrap_brokers_public_tls", SortEndpointsString(aws.StringValue(output.BootstrapBrokerStringPublicTls)))
-	d.Set("bootstrap_brokers_sasl_iam", SortEndpointsString(aws.StringValue(output.BootstrapBrokerStringSaslIam)))
-	d.Set("bootstrap_brokers_sasl_scram", SortEndpointsString(aws.StringValue(output.BootstrapBrokerStringSaslScram)))
-	d.Set("bootstrap_brokers_tls", SortEndpointsString(aws.StringValue(output.BootstrapBrokerStringTls)))
-	d.Set("bootstrap_brokers_vpc_connectivity_sasl_iam", SortEndpointsString(aws.StringValue(output.BootstrapBrokerStringVpcConnectivitySaslIam)))
-	d.Set("bootstrap_brokers_vpc_connectivity_sasl_scram", SortEndpointsString(aws.StringValue(output.BootstrapBrokerStringVpcConnectivitySaslScram)))
-	d.Set("bootstrap_brokers_vpc_connectivity_tls", SortEndpointsString(aws.StringValue(output.BootstrapBrokerStringVpcConnectivityTls)))
-	if cluster.BrokerNodeGroupInfo != nil {
-		if err := d.Set("broker_node_group_info", []interface{}{flattenBrokerNodeGroupInfo(cluster.BrokerNodeGroupInfo)}); err != nil {
-			return diag.Errorf("setting broker_node_group_info: %s", err)
-		}
-	} else {
-		d.Set("broker_node_group_info", nil)
+	if err := resourceClusterFlatten(ctx, cluster, outputGBB, d); err != nil {
+		return sdkdiag.AppendFromErr(diags, err)
 	}
-	if cluster.ClientAuthentication != nil {
-		if err := d.Set("client_authentication", []interface{}{flattenClientAuthentication(cluster.ClientAuthentication)}); err != nil {
-			return diag.Errorf("setting client_authentication: %s", err)
-		}
-	} else {
-		d.Set("client_authentication", nil)
-	}
-	d.Set("cluster_name", cluster.ClusterName)
-	if cluster.CurrentBrokerSoftwareInfo != nil {
-		if err := d.Set("configuration_info", []interface{}{flattenBrokerSoftwareInfo(cluster.CurrentBrokerSoftwareInfo)}); err != nil {
-			return diag.Errorf("setting configuration_info: %s", err)
-		}
-	} else {
-		d.Set("configuration_info", nil)
-	}
-	d.Set("current_version", cluster.CurrentVersion)
-	d.Set("enhanced_monitoring", cluster.EnhancedMonitoring)
-	if cluster.EncryptionInfo != nil {
-		if err := d.Set("encryption_info", []interface{}{flattenEncryptionInfo(cluster.EncryptionInfo)}); err != nil {
-			return diag.Errorf("setting encryption_info: %s", err)
-		}
-	} else {
-		d.Set("encryption_info", nil)
-	}
-	d.Set("kafka_version", cluster.CurrentBrokerSoftwareInfo.KafkaVersion)
-	if cluster.LoggingInfo != nil {
-		if err := d.Set("logging_info", []interface{}{flattenLoggingInfo(cluster.LoggingInfo)}); err != nil {
-			return diag.Errorf("setting logging_info: %s", err)
-		}
-	} else {
-		d.Set("logging_info", nil)
-	}
-	d.Set("number_of_broker_nodes", cluster.NumberOfBrokerNodes)
-	if cluster.OpenMonitoring != nil {
-		if err := d.Set("open_monitoring", []interface{}{flattenOpenMonitoring(cluster.OpenMonitoring)}); err != nil {
-			return diag.Errorf("setting open_monitoring: %s", err)
-		}
-	} else {
-		d.Set("open_monitoring", nil)
-	}
-	d.Set("storage_mode", cluster.StorageMode)
-	d.Set("zookeeper_connect_string", SortEndpointsString(aws.StringValue(cluster.ZookeeperConnectString)))
-	d.Set("zookeeper_connect_string_tls", SortEndpointsString(aws.StringValue(cluster.ZookeeperConnectStringTls)))
 
-	setTagsOut(ctx, cluster.Tags)
-
-	return nil
+	return diags
 }
 
-func resourceClusterUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).KafkaConn(ctx)
+func resourceClusterUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).KafkaClient(ctx)
 
-	if d.HasChange("broker_node_group_info.0.connectivity_info") {
-		input := &kafka.UpdateConnectivityInput{
+	if d.HasChange("broker_node_group_info.0.connectivity_info.0.vpc_connectivity") {
+		input := kafka.UpdateConnectivityInput{
 			ClusterArn:     aws.String(d.Id()),
 			CurrentVersion: aws.String(d.Get("current_version").(string)),
 		}
 
-		if v, ok := d.GetOk("broker_node_group_info.0.connectivity_info"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
-			input.ConnectivityInfo = expandConnectivityInfo(v.([]interface{})[0].(map[string]interface{}))
+		var connectivityInfo types.ConnectivityInfo
+		if v, ok := d.GetOk("broker_node_group_info.0.connectivity_info.0.vpc_connectivity"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+			connectivityInfo.VpcConnectivity = expandVPCConnectivity(v.([]any)[0].(map[string]any))
 		}
+		input.ConnectivityInfo = &connectivityInfo
 
-		output, err := conn.UpdateConnectivityWithContext(ctx, input)
+		output, err := conn.UpdateConnectivity(ctx, &input)
 
 		if err != nil {
-			return diag.Errorf("updating MSK Cluster (%s) broker connectivity: %s", d.Id(), err)
+			return sdkdiag.AppendErrorf(diags, "updating MSK Cluster (%s) broker connectivity: %s", d.Id(), err)
 		}
 
-		clusterOperationARN := aws.StringValue(output.ClusterOperationArn)
+		clusterOperationARN := aws.ToString(output.ClusterOperationArn)
 
 		if _, err := waitClusterOperationCompleted(ctx, conn, clusterOperationARN, d.Timeout(schema.TimeoutUpdate)); err != nil {
-			return diag.Errorf("waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
+			return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
 		}
 
 		// refresh the current_version attribute after each update
 		if err := refreshClusterVersion(ctx, d, meta); err != nil {
-			return diag.FromErr(err)
+			return sdkdiag.AppendFromErr(diags, err)
+		}
+	}
+
+	if d.HasChange("broker_node_group_info.0.connectivity_info.0.public_access") {
+		input := kafka.UpdateConnectivityInput{
+			ClusterArn:     aws.String(d.Id()),
+			CurrentVersion: aws.String(d.Get("current_version").(string)),
+		}
+
+		var connectivityInfo types.ConnectivityInfo
+		if v, ok := d.GetOk("broker_node_group_info.0.connectivity_info.0.public_access"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+			connectivityInfo.PublicAccess = expandPublicAccess(v.([]any)[0].(map[string]any))
+		}
+		input.ConnectivityInfo = &connectivityInfo
+
+		output, err := conn.UpdateConnectivity(ctx, &input)
+
+		if err != nil {
+			return sdkdiag.AppendErrorf(diags, "updating MSK Cluster (%s) broker connectivity: %s", d.Id(), err)
+		}
+
+		clusterOperationARN := aws.ToString(output.ClusterOperationArn)
+
+		if _, err := waitClusterOperationCompleted(ctx, conn, clusterOperationARN, d.Timeout(schema.TimeoutUpdate)); err != nil {
+			return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
+		}
+
+		// refresh the current_version attribute after each update
+		if err := refreshClusterVersion(ctx, d, meta); err != nil {
+			return sdkdiag.AppendFromErr(diags, err)
+		}
+	}
+
+	if d.HasChange("broker_node_group_info.0.connectivity_info.0.network_type") {
+		input := kafka.UpdateConnectivityInput{
+			ClusterArn:     aws.String(d.Id()),
+			CurrentVersion: aws.String(d.Get("current_version").(string)),
+		}
+
+		var connectivityInfo types.ConnectivityInfo
+		if v, ok := d.GetOk("broker_node_group_info.0.connectivity_info.0.network_type"); ok && v != "" {
+			connectivityInfo.NetworkType = types.NetworkType(v.(string))
+		}
+		input.ConnectivityInfo = &connectivityInfo
+
+		output, err := conn.UpdateConnectivity(ctx, &input)
+
+		if err != nil {
+			return sdkdiag.AppendErrorf(diags, "updating MSK Cluster (%s) broker connectivity: %s", d.Id(), err)
+		}
+
+		clusterOperationARN := aws.ToString(output.ClusterOperationArn)
+
+		if _, err := waitClusterOperationCompleted(ctx, conn, clusterOperationARN, d.Timeout(schema.TimeoutUpdate)); err != nil {
+			return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
+		}
+
+		// refresh the current_version attribute after each update
+		if err := refreshClusterVersion(ctx, d, meta); err != nil {
+			return sdkdiag.AppendFromErr(diags, err)
 		}
 	}
 
 	if d.HasChange("broker_node_group_info.0.instance_type") {
-		input := &kafka.UpdateBrokerTypeInput{
+		input := kafka.UpdateBrokerTypeInput{
 			ClusterArn:         aws.String(d.Id()),
 			CurrentVersion:     aws.String(d.Get("current_version").(string)),
 			TargetInstanceType: aws.String(d.Get("broker_node_group_info.0.instance_type").(string)),
 		}
 
-		output, err := conn.UpdateBrokerTypeWithContext(ctx, input)
+		output, err := conn.UpdateBrokerType(ctx, &input)
 
 		if err != nil {
-			return diag.Errorf("updating MSK Cluster (%s) broker type: %s", d.Id(), err)
+			return sdkdiag.AppendErrorf(diags, "updating MSK Cluster (%s) broker type: %s", d.Id(), err)
 		}
 
-		clusterOperationARN := aws.StringValue(output.ClusterOperationArn)
+		clusterOperationARN := aws.ToString(output.ClusterOperationArn)
 
 		if _, err := waitClusterOperationCompleted(ctx, conn, clusterOperationARN, d.Timeout(schema.TimeoutUpdate)); err != nil {
-			return diag.Errorf("waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
+			return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
 		}
 
 		// refresh the current_version attribute after each update
 		if err := refreshClusterVersion(ctx, d, meta); err != nil {
-			return diag.FromErr(err)
+			return sdkdiag.AppendFromErr(diags, err)
 		}
 	}
 
 	if d.HasChanges("broker_node_group_info.0.storage_info") {
-		input := &kafka.UpdateBrokerStorageInput{
+		input := kafka.UpdateBrokerStorageInput{
 			ClusterArn:     aws.String(d.Id()),
 			CurrentVersion: aws.String(d.Get("current_version").(string)),
-			TargetBrokerEBSVolumeInfo: []*kafka.BrokerEBSVolumeInfo{{
+			TargetBrokerEBSVolumeInfo: []types.BrokerEBSVolumeInfo{{
 				KafkaBrokerNodeId: aws.String("All"),
-				VolumeSizeGB:      aws.Int64(int64(d.Get("broker_node_group_info.0.storage_info.0.ebs_storage_info.0.volume_size").(int))),
+				VolumeSizeGB:      aws.Int32(int32(d.Get("broker_node_group_info.0.storage_info.0.ebs_storage_info.0.volume_size").(int))),
 			}},
 		}
 
-		if v, ok := d.GetOk("broker_node_group_info.0.storage_info.0.ebs_storage_info.0.provisioned_throughput"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
-			input.TargetBrokerEBSVolumeInfo[0].ProvisionedThroughput = expandProvisionedThroughput(v.([]interface{})[0].(map[string]interface{}))
+		if v, ok := d.GetOk("broker_node_group_info.0.storage_info.0.ebs_storage_info.0.provisioned_throughput"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+			input.TargetBrokerEBSVolumeInfo[0].ProvisionedThroughput = expandProvisionedThroughput(v.([]any)[0].(map[string]any))
+		} else if o, n := d.GetChange("broker_node_group_info.0.storage_info.0.ebs_storage_info.0.provisioned_throughput"); len(o.([]any)) > 0 && len(n.([]any)) == 0 {
+			// Disable when a previously configured provisioned_throughput block is removed
+			input.TargetBrokerEBSVolumeInfo[0].ProvisionedThroughput = &types.ProvisionedThroughput{Enabled: aws.Bool(false)}
 		}
 
-		output, err := conn.UpdateBrokerStorageWithContext(ctx, input)
+		output, err := conn.UpdateBrokerStorage(ctx, &input)
 
 		if err != nil {
-			return diag.Errorf("updating MSK Cluster (%s) broker storage: %s", d.Id(), err)
+			return sdkdiag.AppendErrorf(diags, "updating MSK Cluster (%s) broker storage: %s", d.Id(), err)
 		}
 
-		clusterOperationARN := aws.StringValue(output.ClusterOperationArn)
+		clusterOperationARN := aws.ToString(output.ClusterOperationArn)
 
 		if _, err := waitClusterOperationCompleted(ctx, conn, clusterOperationARN, d.Timeout(schema.TimeoutUpdate)); err != nil {
-			return diag.Errorf("waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
+			return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
 		}
 
 		// refresh the current_version attribute after each update
 		if err := refreshClusterVersion(ctx, d, meta); err != nil {
-			return diag.FromErr(err)
+			return sdkdiag.AppendFromErr(diags, err)
 		}
 	}
 
 	if d.HasChange("number_of_broker_nodes") {
-		input := &kafka.UpdateBrokerCountInput{
+		input := kafka.UpdateBrokerCountInput{
 			ClusterArn:                aws.String(d.Id()),
 			CurrentVersion:            aws.String(d.Get("current_version").(string)),
-			TargetNumberOfBrokerNodes: aws.Int64(int64(d.Get("number_of_broker_nodes").(int))),
+			TargetNumberOfBrokerNodes: aws.Int32(int32(d.Get("number_of_broker_nodes").(int))),
 		}
 
-		output, err := conn.UpdateBrokerCountWithContext(ctx, input)
+		output, err := conn.UpdateBrokerCount(ctx, &input)
 
 		if err != nil {
-			return diag.Errorf("updating MSK Cluster (%s) broker count: %s", d.Id(), err)
+			return sdkdiag.AppendErrorf(diags, "updating MSK Cluster (%s) broker count: %s", d.Id(), err)
 		}
 
-		clusterOperationARN := aws.StringValue(output.ClusterOperationArn)
+		clusterOperationARN := aws.ToString(output.ClusterOperationArn)
 
 		if _, err := waitClusterOperationCompleted(ctx, conn, clusterOperationARN, d.Timeout(schema.TimeoutUpdate)); err != nil {
-			return diag.Errorf("waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
+			return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
 		}
 
 		// refresh the current_version attribute after each update
 		if err := refreshClusterVersion(ctx, d, meta); err != nil {
-			return diag.FromErr(err)
+			return sdkdiag.AppendFromErr(diags, err)
 		}
 	}
 
 	if d.HasChanges("enhanced_monitoring", "logging_info", "open_monitoring") {
-		input := &kafka.UpdateMonitoringInput{
+		input := kafka.UpdateMonitoringInput{
 			ClusterArn:         aws.String(d.Id()),
 			CurrentVersion:     aws.String(d.Get("current_version").(string)),
-			EnhancedMonitoring: aws.String(d.Get("enhanced_monitoring").(string)),
+			EnhancedMonitoring: types.EnhancedMonitoring(d.Get("enhanced_monitoring").(string)),
 		}
 
-		if v, ok := d.GetOk("logging_info"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
-			input.LoggingInfo = expandLoggingInfo(v.([]interface{})[0].(map[string]interface{}))
+		if v, ok := d.GetOk("logging_info"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+			input.LoggingInfo = expandLoggingInfo(v.([]any)[0].(map[string]any))
 		}
 
-		if v, ok := d.GetOk("open_monitoring"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
-			input.OpenMonitoring = expandOpenMonitoringInfo(v.([]interface{})[0].(map[string]interface{}))
+		if v, ok := d.GetOk("open_monitoring"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+			input.OpenMonitoring = expandOpenMonitoringInfo(v.([]any)[0].(map[string]any))
 		}
 
-		output, err := conn.UpdateMonitoringWithContext(ctx, input)
+		output, err := conn.UpdateMonitoring(ctx, &input)
 
 		if err != nil {
-			return diag.Errorf("updating MSK Cluster (%s) monitoring: %s", d.Id(), err)
+			return sdkdiag.AppendErrorf(diags, "updating MSK Cluster (%s) monitoring: %s", d.Id(), err)
 		}
 
-		clusterOperationARN := aws.StringValue(output.ClusterOperationArn)
+		clusterOperationARN := aws.ToString(output.ClusterOperationArn)
 
 		if _, err := waitClusterOperationCompleted(ctx, conn, clusterOperationARN, d.Timeout(schema.TimeoutUpdate)); err != nil {
-			return diag.Errorf("waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
+			return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
 		}
 
 		// refresh the current_version attribute after each update
 		if err := refreshClusterVersion(ctx, d, meta); err != nil {
-			return diag.FromErr(err)
+			return sdkdiag.AppendFromErr(diags, err)
 		}
 	}
 
 	if d.HasChange("configuration_info") && !d.HasChange("kafka_version") {
-		input := &kafka.UpdateClusterConfigurationInput{
+		input := kafka.UpdateClusterConfigurationInput{
 			ClusterArn:     aws.String(d.Id()),
 			CurrentVersion: aws.String(d.Get("current_version").(string)),
 		}
 
-		if v, ok := d.GetOk("configuration_info"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
-			input.ConfigurationInfo = expandConfigurationInfo(v.([]interface{})[0].(map[string]interface{}))
+		if v, ok := d.GetOk("configuration_info"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+			input.ConfigurationInfo = expandConfigurationInfo(v.([]any)[0].(map[string]any))
 		}
 
-		output, err := conn.UpdateClusterConfigurationWithContext(ctx, input)
+		output, err := conn.UpdateClusterConfiguration(ctx, &input)
 
 		if err != nil {
-			return diag.Errorf("updating MSK Cluster (%s) configuration: %s", d.Id(), err)
+			return sdkdiag.AppendErrorf(diags, "updating MSK Cluster (%s) configuration: %s", d.Id(), err)
 		}
 
-		clusterOperationARN := aws.StringValue(output.ClusterOperationArn)
+		clusterOperationARN := aws.ToString(output.ClusterOperationArn)
 
 		if _, err := waitClusterOperationCompleted(ctx, conn, clusterOperationARN, d.Timeout(schema.TimeoutUpdate)); err != nil {
-			return diag.Errorf("waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
+			return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) operation (%s) complete: %s", d.Id(), clusterOperationARN, err)
 		}
 
 		// refresh the current_version attribute after each update
 		if err := refreshClusterVersion(ctx, d, meta); err != nil {
-			return diag.FromErr(err)
+			return sdkdiag.AppendFromErr(diags, err)
 		}
 	}
 
 	if d.HasChange("kafka_version") {
-		input := &kafka.UpdateClusterKafkaVersionInput{
+		input := kafka.UpdateClusterKafkaVersionInput{
 			ClusterArn:         aws.String(d.Id()),
 			CurrentVersion:     aws.String(d.Get("current_version").(string)),
 			TargetKafkaVersion: aws.String(d.Get("kafka_version").(string)),
 		}
 
 		if d.HasChange("configuration_info") {
-			if v, ok := d.GetOk("configuration_info"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
-				input.ConfigurationInfo = expandConfigurationInfo(v.([]interface{})[0].(map[string]interface{}))
+			if v, ok := d.GetOk("configuration_info"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+				input.ConfigurationInfo = expandConfigurationInfo(v.([]any)[0].(map[string]any))
 			}
 		}
 
-		output, err := conn.UpdateClusterKafkaVersionWithContext(ctx, input)
+		output, err := conn.UpdateClusterKafkaVersion(ctx, &input)
 
 		if err != nil {
-			return diag.Errorf("updating MSK Cluster (%s) Kafka version: %s", d.Id(), err)
+			return sdkdiag.AppendErrorf(diags, "updating MSK Cluster (%s) Kafka version: %s", d.Id(), err)
 		}
 
-		clusterOperationARN := aws.StringValue(output.ClusterOperationArn)
+		clusterOperationARN := aws.ToString(output.ClusterOperationArn)
 
 		if _, err := waitClusterOperationCompleted(ctx, conn, clusterOperationARN, d.Timeout(schema.TimeoutUpdate)); err != nil {
-			return diag.Errorf("waiting for MSK Cluster (%s) operation (%s): %s", d.Id(), clusterOperationARN, err)
+			return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) operation (%s): %s", d.Id(), clusterOperationARN, err)
 		}
 
 		// refresh the current_version attribute after each update
 		if err := refreshClusterVersion(ctx, d, meta); err != nil {
-			return diag.FromErr(err)
+			return sdkdiag.AppendFromErr(diags, err)
 		}
 	}
 
 	if d.HasChanges("encryption_info", "client_authentication") {
-		input := &kafka.UpdateSecurityInput{
+		input := kafka.UpdateSecurityInput{
 			ClusterArn:     aws.String(d.Id()),
 			CurrentVersion: aws.String(d.Get("current_version").(string)),
 		}
 
 		if d.HasChange("client_authentication") {
-			if v, ok := d.GetOk("client_authentication"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
-				input.ClientAuthentication = expandClientAuthentication(v.([]interface{})[0].(map[string]interface{}))
+			if v, ok := d.GetOk("client_authentication"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+				input.ClientAuthentication = expandClientAuthentication(v.([]any)[0].(map[string]any))
+			}
+
+			if o, n := d.GetChange("client_authentication.0.sasl"); len(o.([]any)) > 0 && len(n.([]any)) == 0 {
+				// Disable when a previously configured sasl block is removed
+				input.ClientAuthentication.Sasl = &types.Sasl{
+					Iam:   &types.Iam{Enabled: aws.Bool(false)},
+					Scram: &types.Scram{Enabled: aws.Bool(false)},
+				}
+			}
+
+			if o, n := d.GetChange("client_authentication.0.tls"); len(o.([]any)) > 0 && len(n.([]any)) == 0 {
+				// Disable when a previously configured tls block is removed
+				input.ClientAuthentication.Tls = &types.Tls{Enabled: aws.Bool(false)}
 			}
 		}
 
 		if d.HasChange("encryption_info") {
-			if v, ok := d.GetOk("encryption_info"); ok && len(v.([]interface{})) > 0 && v.([]interface{})[0] != nil {
-				input.EncryptionInfo = expandEncryptionInfo(v.([]interface{})[0].(map[string]interface{}))
+			if v, ok := d.GetOk("encryption_info"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+				input.EncryptionInfo = expandEncryptionInfo(v.([]any)[0].(map[string]any))
 				if input.EncryptionInfo != nil {
 					input.EncryptionInfo.EncryptionAtRest = nil // "Updating encryption-at-rest settings on your cluster is not currently supported."
 					if input.EncryptionInfo.EncryptionInTransit != nil {
@@ -934,193 +1053,587 @@ func resourceClusterUpdate(ctx context.Context, d *schema.ResourceData, meta int
 			}
 		}
 
-		output, err := conn.UpdateSecurityWithContext(ctx, input)
+		output, err := conn.UpdateSecurity(ctx, &input)
 
 		if err != nil {
-			return diag.Errorf("updating MSK Cluster (%s) security: %s", d.Id(), err)
+			return sdkdiag.AppendErrorf(diags, "updating MSK Cluster (%s) security: %s", d.Id(), err)
 		}
 
-		clusterOperationARN := aws.StringValue(output.ClusterOperationArn)
+		clusterOperationARN := aws.ToString(output.ClusterOperationArn)
 
 		if _, err := waitClusterOperationCompleted(ctx, conn, clusterOperationARN, d.Timeout(schema.TimeoutUpdate)); err != nil {
-			return diag.Errorf("waiting for MSK Cluster (%s) operation (%s): %s", d.Id(), clusterOperationARN, err)
+			return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) operation (%s): %s", d.Id(), clusterOperationARN, err)
 		}
 
 		// refresh the current_version attribute after each update
 		if err := refreshClusterVersion(ctx, d, meta); err != nil {
-			return diag.FromErr(err)
+			return sdkdiag.AppendFromErr(diags, err)
 		}
 	}
 
-	return resourceClusterRead(ctx, d, meta)
+	if d.HasChange("storage_mode") {
+		input := kafka.UpdateStorageInput{
+			ClusterArn:     aws.String(d.Id()),
+			CurrentVersion: aws.String(d.Get("current_version").(string)),
+			StorageMode:    types.StorageMode(d.Get("storage_mode").(string)),
+		}
+
+		output, err := conn.UpdateStorage(ctx, &input)
+
+		if err != nil {
+			return sdkdiag.AppendErrorf(diags, "updating MSK Cluster (%s) storage: %s", d.Id(), err)
+		}
+
+		clusterOperationARN := aws.ToString(output.ClusterOperationArn)
+
+		if _, err := waitClusterOperationCompleted(ctx, conn, clusterOperationARN, d.Timeout(schema.TimeoutUpdate)); err != nil {
+			return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) operation (%s): %s", d.Id(), clusterOperationARN, err)
+		}
+
+		// refresh the current_version attribute after each update
+		if err := refreshClusterVersion(ctx, d, meta); err != nil {
+			return sdkdiag.AppendFromErr(diags, err)
+		}
+	}
+
+	if d.HasChange("rebalancing") {
+		input := kafka.UpdateRebalancingInput{
+			ClusterArn:     aws.String(d.Id()),
+			CurrentVersion: aws.String(d.Get("current_version").(string)),
+		}
+
+		if v, ok := d.GetOk("rebalancing"); ok && len(v.([]any)) > 0 && v.([]any)[0] != nil {
+			input.Rebalancing = expandRebalancing(v.([]any)[0].(map[string]any))
+		}
+
+		output, err := conn.UpdateRebalancing(ctx, &input)
+
+		if err != nil {
+			return sdkdiag.AppendErrorf(diags, "updating MSK Cluster (%s) rebalancing: %s", d.Id(), err)
+		}
+
+		clusterOperationARN := aws.ToString(output.ClusterOperationArn)
+
+		if _, err := waitClusterOperationCompleted(ctx, conn, clusterOperationARN, d.Timeout(schema.TimeoutUpdate)); err != nil {
+			return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) operation (%s): %s", d.Id(), clusterOperationARN, err)
+		}
+
+		// refresh the current_version attribute after each update
+		if err := refreshClusterVersion(ctx, d, meta); err != nil {
+			return sdkdiag.AppendFromErr(diags, err)
+		}
+	}
+
+	return append(diags, resourceClusterRead(ctx, d, meta)...)
 }
 
-func resourceClusterDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).KafkaConn(ctx)
+func resourceClusterDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).KafkaClient(ctx)
 
 	log.Printf("[DEBUG] Deleting MSK Cluster: %s", d.Id())
-	_, err := conn.DeleteClusterWithContext(ctx, &kafka.DeleteClusterInput{
+	input := kafka.DeleteClusterInput{
 		ClusterArn: aws.String(d.Id()),
-	})
+	}
+	_, err := conn.DeleteCluster(ctx, &input)
 
-	if tfawserr.ErrCodeEquals(err, kafka.ErrCodeNotFoundException) {
-		return nil
+	if errs.IsA[*types.NotFoundException](err) {
+		return diags
 	}
 
 	if err != nil {
-		return diag.Errorf("deleting MSK Cluster (%s): %s", d.Id(), err)
+		return sdkdiag.AppendErrorf(diags, "deleting MSK Cluster (%s): %s", d.Id(), err)
 	}
 
 	if _, err := waitClusterDeleted(ctx, conn, d.Id(), d.Timeout(schema.TimeoutDelete)); err != nil {
-		return diag.Errorf("waiting for MSK Cluster (%s) delete: %s", d.Id(), err)
+		return sdkdiag.AppendErrorf(diags, "waiting for MSK Cluster (%s) delete: %s", d.Id(), err)
 	}
+
+	return diags
+}
+
+func refreshClusterVersion(ctx context.Context, d *schema.ResourceData, meta any) error {
+	conn := meta.(*conns.AWSClient).KafkaClient(ctx)
+
+	cluster, err := findClusterByARN(ctx, conn, d.Id())
+
+	if err != nil {
+		return fmt.Errorf("reading MSK Cluster (%s): %w", d.Id(), err)
+	}
+
+	d.Set("current_version", cluster.CurrentVersion)
 
 	return nil
 }
 
-func expandBrokerNodeGroupInfo(tfMap map[string]interface{}) *kafka.BrokerNodeGroupInfo {
+func resourceClusterFlatten(ctx context.Context, cluster *types.ClusterInfo, outputGBB *kafka.GetBootstrapBrokersOutput, d *schema.ResourceData) error {
+	clusterARN := aws.ToString(cluster.ClusterArn)
+	d.Set(names.AttrARN, clusterARN)
+	d.Set("bootstrap_brokers", sortEndpointsString(aws.ToString(outputGBB.BootstrapBrokerString)))
+	d.Set("bootstrap_brokers_public_sasl_iam", sortEndpointsString(aws.ToString(outputGBB.BootstrapBrokerStringPublicSaslIam)))
+	d.Set("bootstrap_brokers_public_sasl_scram", sortEndpointsString(aws.ToString(outputGBB.BootstrapBrokerStringPublicSaslScram)))
+	d.Set("bootstrap_brokers_public_tls", sortEndpointsString(aws.ToString(outputGBB.BootstrapBrokerStringPublicTls)))
+	d.Set("bootstrap_brokers_sasl_iam", sortEndpointsString(aws.ToString(outputGBB.BootstrapBrokerStringSaslIam)))
+	d.Set("bootstrap_brokers_sasl_scram", sortEndpointsString(aws.ToString(outputGBB.BootstrapBrokerStringSaslScram)))
+	d.Set("bootstrap_brokers_tls", sortEndpointsString(aws.ToString(outputGBB.BootstrapBrokerStringTls)))
+	d.Set("bootstrap_brokers_vpc_connectivity_sasl_iam", sortEndpointsString(aws.ToString(outputGBB.BootstrapBrokerStringVpcConnectivitySaslIam)))
+	d.Set("bootstrap_brokers_vpc_connectivity_sasl_scram", sortEndpointsString(aws.ToString(outputGBB.BootstrapBrokerStringVpcConnectivitySaslScram)))
+	d.Set("bootstrap_brokers_vpc_connectivity_tls", sortEndpointsString(aws.ToString(outputGBB.BootstrapBrokerStringVpcConnectivityTls)))
+	d.Set("bootstrap_brokers_ipv6", sortEndpointsString(aws.ToString(outputGBB.BootstrapBrokerStringIpv6)))
+	d.Set("bootstrap_brokers_sasl_iam_ipv6", sortEndpointsString(aws.ToString(outputGBB.BootstrapBrokerStringSaslIamIpv6)))
+	d.Set("bootstrap_brokers_sasl_scram_ipv6", sortEndpointsString(aws.ToString(outputGBB.BootstrapBrokerStringSaslScramIpv6)))
+	d.Set("bootstrap_brokers_tls_ipv6", sortEndpointsString(aws.ToString(outputGBB.BootstrapBrokerStringTlsIpv6)))
+	if cluster.BrokerNodeGroupInfo != nil {
+		if err := d.Set("broker_node_group_info", []any{flattenBrokerNodeGroupInfo(cluster.BrokerNodeGroupInfo)}); err != nil {
+			return fmt.Errorf("setting broker_node_group_info: %w", err)
+		}
+	} else {
+		d.Set("broker_node_group_info", nil)
+	}
+	if cluster.ClientAuthentication != nil {
+		if err := d.Set("client_authentication", []any{flattenClientAuthentication(cluster.ClientAuthentication)}); err != nil {
+			return fmt.Errorf("setting client_authentication: %w", err)
+		}
+	} else {
+		d.Set("client_authentication", nil)
+	}
+	d.Set(names.AttrClusterName, cluster.ClusterName)
+	clusterUUID, _ := clusterUUIDFromARN(clusterARN)
+	d.Set("cluster_uuid", clusterUUID)
+	if cluster.CurrentBrokerSoftwareInfo != nil {
+		if tfMap := flattenBrokerSoftwareInfo(cluster.CurrentBrokerSoftwareInfo); len(tfMap) > 0 {
+			if err := d.Set("configuration_info", []any{tfMap}); err != nil {
+				return fmt.Errorf("setting configuration_info: %w", err)
+			}
+		} else {
+			d.Set("configuration_info", nil)
+		}
+	} else {
+		d.Set("configuration_info", nil)
+	}
+	d.Set("current_version", cluster.CurrentVersion)
+	d.Set("customer_action_status", cluster.CustomerActionStatus)
+	d.Set("enhanced_monitoring", cluster.EnhancedMonitoring)
+	if cluster.EncryptionInfo != nil {
+		if err := d.Set("encryption_info", []any{flattenEncryptionInfo(cluster.EncryptionInfo)}); err != nil {
+			return fmt.Errorf("setting encryption_info: %w", err)
+		}
+	} else {
+		d.Set("encryption_info", nil)
+	}
+	d.Set("kafka_version", cluster.CurrentBrokerSoftwareInfo.KafkaVersion)
+	if cluster.LoggingInfo != nil {
+		if err := d.Set("logging_info", []any{flattenLoggingInfo(cluster.LoggingInfo)}); err != nil {
+			return fmt.Errorf("setting logging_info: %w", err)
+		}
+	} else {
+		d.Set("logging_info", nil)
+	}
+	d.Set("number_of_broker_nodes", cluster.NumberOfBrokerNodes)
+	if cluster.OpenMonitoring != nil {
+		if err := d.Set("open_monitoring", []any{flattenOpenMonitoring(cluster.OpenMonitoring)}); err != nil {
+			return fmt.Errorf("setting open_monitoring: %w", err)
+		}
+	} else {
+		d.Set("open_monitoring", nil)
+	}
+	if cluster.Rebalancing != nil {
+		if err := d.Set("rebalancing", []any{flattenRebalancing(cluster.Rebalancing)}); err != nil {
+			return fmt.Errorf("setting rebalancing: %w", err)
+		}
+	} else {
+		d.Set("rebalancing", nil)
+	}
+	d.Set("storage_mode", cluster.StorageMode)
+	d.Set("zookeeper_connect_string", sortEndpointsString(aws.ToString(cluster.ZookeeperConnectString)))
+	d.Set("zookeeper_connect_string_tls", sortEndpointsString(aws.ToString(cluster.ZookeeperConnectStringTls)))
+
+	setTagsOut(ctx, cluster.Tags)
+
+	return nil
+}
+
+func findClusterByARN(ctx context.Context, conn *kafka.Client, arn string) (*types.ClusterInfo, error) {
+	input := kafka.DescribeClusterInput{
+		ClusterArn: aws.String(arn),
+	}
+
+	return findCluster(ctx, conn, &input)
+}
+
+func findCluster(ctx context.Context, conn *kafka.Client, input *kafka.DescribeClusterInput) (*types.ClusterInfo, error) {
+	output, err := conn.DescribeCluster(ctx, input)
+
+	if errs.IsA[*types.NotFoundException](err) {
+		return nil, &retry.NotFoundError{
+			LastError: err,
+		}
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	if output == nil || output.ClusterInfo == nil {
+		return nil, tfresource.NewEmptyResultError()
+	}
+
+	return output.ClusterInfo, nil
+}
+
+func findClusterV2ByARN(ctx context.Context, conn *kafka.Client, arn string) (*types.Cluster, error) {
+	input := kafka.DescribeClusterV2Input{
+		ClusterArn: aws.String(arn),
+	}
+
+	return findClusterV2(ctx, conn, &input)
+}
+
+func findClusterV2(ctx context.Context, conn *kafka.Client, input *kafka.DescribeClusterV2Input) (*types.Cluster, error) {
+	output, err := conn.DescribeClusterV2(ctx, input)
+
+	if errs.IsA[*types.NotFoundException](err) {
+		return nil, &retry.NotFoundError{
+			LastError: err,
+		}
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	if output == nil || output.ClusterInfo == nil {
+		return nil, tfresource.NewEmptyResultError()
+	}
+
+	return output.ClusterInfo, nil
+}
+
+func findClusterOperationByARN(ctx context.Context, conn *kafka.Client, arn string) (*types.ClusterOperationInfo, error) {
+	input := kafka.DescribeClusterOperationInput{
+		ClusterOperationArn: aws.String(arn),
+	}
+
+	return findClusterOperation(ctx, conn, &input)
+}
+
+func findClusterOperation(ctx context.Context, conn *kafka.Client, input *kafka.DescribeClusterOperationInput) (*types.ClusterOperationInfo, error) {
+	output, err := conn.DescribeClusterOperation(ctx, input)
+
+	if errs.IsA[*types.NotFoundException](err) {
+		return nil, &retry.NotFoundError{
+			LastError: err,
+		}
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	if output == nil || output.ClusterOperationInfo == nil {
+		return nil, tfresource.NewEmptyResultError()
+	}
+
+	return output.ClusterOperationInfo, nil
+}
+
+func findBootstrapBrokersByARN(ctx context.Context, conn *kafka.Client, arn string) (*kafka.GetBootstrapBrokersOutput, error) {
+	input := kafka.GetBootstrapBrokersInput{
+		ClusterArn: aws.String(arn),
+	}
+
+	return findBootstrapBrokers(ctx, conn, &input)
+}
+
+func findBootstrapBrokers(ctx context.Context, conn *kafka.Client, input *kafka.GetBootstrapBrokersInput) (*kafka.GetBootstrapBrokersOutput, error) {
+	output, err := conn.GetBootstrapBrokers(ctx, input)
+
+	if errs.IsA[*types.NotFoundException](err) {
+		return nil, &retry.NotFoundError{
+			LastError: err,
+		}
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	if output == nil {
+		return nil, tfresource.NewEmptyResultError()
+	}
+
+	return output, nil
+}
+
+func statusCluster(conn *kafka.Client, arn string) retry.StateRefreshFunc {
+	return func(ctx context.Context) (any, string, error) {
+		output, err := findClusterV2ByARN(ctx, conn, arn)
+
+		if retry.NotFound(err) {
+			return nil, "", nil
+		}
+
+		if err != nil {
+			return nil, "", err
+		}
+
+		return output, string(output.State), nil
+	}
+}
+
+func statusClusterOperation(conn *kafka.Client, arn string) retry.StateRefreshFunc {
+	return func(ctx context.Context) (any, string, error) {
+		output, err := findClusterOperationByARN(ctx, conn, arn)
+
+		if retry.NotFound(err) {
+			return nil, "", nil
+		}
+
+		if err != nil {
+			return nil, "", err
+		}
+
+		return output, aws.ToString(output.OperationState), nil
+	}
+}
+
+func waitClusterCreated(ctx context.Context, conn *kafka.Client, arn string, timeout time.Duration) (*types.Cluster, error) { //nolint:unparam
+	stateConf := &retry.StateChangeConf{
+		Pending: enum.Slice(types.ClusterStateCreating),
+		Target:  enum.Slice(types.ClusterStateActive),
+		Refresh: statusCluster(conn, arn),
+		Timeout: timeout,
+	}
+
+	outputRaw, err := stateConf.WaitForStateContext(ctx)
+
+	if output, ok := outputRaw.(*types.Cluster); ok {
+		if state, stateInfo := output.State, output.StateInfo; state == types.ClusterStateFailed && stateInfo != nil {
+			retry.SetLastError(err, fmt.Errorf("%s: %s", aws.ToString(stateInfo.Code), aws.ToString(stateInfo.Message)))
+		}
+
+		return output, err
+	}
+
+	return nil, err
+}
+
+func waitClusterDeleted(ctx context.Context, conn *kafka.Client, arn string, timeout time.Duration) (*types.Cluster, error) {
+	stateConf := &retry.StateChangeConf{
+		Pending: enum.Slice(types.ClusterStateDeleting),
+		Target:  []string{},
+		Refresh: statusCluster(conn, arn),
+		Timeout: timeout,
+	}
+
+	outputRaw, err := stateConf.WaitForStateContext(ctx)
+
+	if output, ok := outputRaw.(*types.Cluster); ok {
+		if state, stateInfo := output.State, output.StateInfo; state == types.ClusterStateFailed && stateInfo != nil {
+			retry.SetLastError(err, fmt.Errorf("%s: %s", aws.ToString(stateInfo.Code), aws.ToString(stateInfo.Message)))
+		}
+
+		return output, err
+	}
+
+	return nil, err
+}
+
+func waitClusterOperationCompleted(ctx context.Context, conn *kafka.Client, arn string, timeout time.Duration) (*types.ClusterOperationInfo, error) { //nolint:unparam
+	stateConf := &retry.StateChangeConf{
+		Pending: []string{clusterOperationStatePending, clusterOperationStateUpdateInProgress},
+		Target:  []string{clusterOperationStateUpdateComplete},
+		Refresh: statusClusterOperation(conn, arn),
+		Timeout: timeout,
+	}
+
+	outputRaw, err := stateConf.WaitForStateContext(ctx)
+
+	if output, ok := outputRaw.(*types.ClusterOperationInfo); ok {
+		if state, errorInfo := aws.ToString(output.OperationState), output.ErrorInfo; state == clusterOperationStateUpdateFailed && errorInfo != nil {
+			retry.SetLastError(err, fmt.Errorf("%s: %s", aws.ToString(errorInfo.ErrorCode), aws.ToString(errorInfo.ErrorString)))
+		}
+
+		return output, err
+	}
+
+	return nil, err
+}
+
+func clusterUUIDFromARN(clusterARN string) (string, error) {
+	parsedARN, err := arn.Parse(clusterARN)
+	if err != nil {
+		return "", err
+	}
+
+	// arn:${Partition}:kafka:${Region}:${Account}:cluster/${ClusterName}/${Uuid}
+	if parsedARN.Service != "kafka" {
+		return "", fmt.Errorf("invalid MSK Cluster ARN (%s)", clusterARN)
+	}
+
+	parts := strings.Split(parsedARN.Resource, "/")
+	if len(parts) != 3 || parts[0] != "cluster" || parts[1] == "" || parts[2] == "" {
+		return "", fmt.Errorf("invalid MSK Cluster ARN (%s)", clusterARN)
+	}
+	return parts[2], nil
+}
+
+// normalizeKafkaVersion removes any trailing non-numeric components from the version string.
+func normalizeKafkaVersion(version string) string { // nosemgrep:ci.kafka-in-func-name
+	loc := regexache.MustCompile(`\.[[:alpha:]]+(\.[[:alpha:]]+)?$`).FindStringIndex(version)
+	if loc == nil || loc[1] != len(version) {
+		return version
+	}
+	return version[:loc[0]]
+}
+
+func expandBrokerNodeGroupInfo(tfMap map[string]any) *types.BrokerNodeGroupInfo {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.BrokerNodeGroupInfo{}
+	apiObject := &types.BrokerNodeGroupInfo{}
 
 	if v, ok := tfMap["az_distribution"].(string); ok && v != "" {
-		apiObject.BrokerAZDistribution = aws.String(v)
+		apiObject.BrokerAZDistribution = types.BrokerAZDistribution(v)
 	}
 
 	if v, ok := tfMap["client_subnets"].(*schema.Set); ok && v.Len() > 0 {
-		apiObject.ClientSubnets = flex.ExpandStringSet(v)
+		apiObject.ClientSubnets = flex.ExpandStringValueSet(v)
 	}
 
-	if v, ok := tfMap["connectivity_info"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.ConnectivityInfo = expandConnectivityInfo(v[0].(map[string]interface{}))
+	if v, ok := tfMap["connectivity_info"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.ConnectivityInfo = expandConnectivityInfo(v[0].(map[string]any))
 	}
 
-	if v, ok := tfMap["instance_type"].(string); ok && v != "" {
+	if v, ok := tfMap[names.AttrInstanceType].(string); ok && v != "" {
 		apiObject.InstanceType = aws.String(v)
 	}
 
-	if v, ok := tfMap["security_groups"].(*schema.Set); ok && v.Len() > 0 {
-		apiObject.SecurityGroups = flex.ExpandStringSet(v)
+	if v, ok := tfMap[names.AttrSecurityGroups].(*schema.Set); ok && v.Len() > 0 {
+		apiObject.SecurityGroups = flex.ExpandStringValueSet(v)
 	}
 
-	if v, ok := tfMap["storage_info"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.StorageInfo = expandStorageInfo(v[0].(map[string]interface{}))
-	}
-
-	return apiObject
-}
-
-func expandConnectivityInfo(tfMap map[string]interface{}) *kafka.ConnectivityInfo {
-	if tfMap == nil {
-		return nil
-	}
-
-	apiObject := &kafka.ConnectivityInfo{}
-
-	if v, ok := tfMap["public_access"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.PublicAccess = expandPublicAccess(v[0].(map[string]interface{}))
-	}
-
-	if v, ok := tfMap["vpc_connectivity"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.VpcConnectivity = expandVPCConnectivity(v[0].(map[string]interface{}))
+	if v, ok := tfMap["storage_info"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.StorageInfo = expandStorageInfo(v[0].(map[string]any))
 	}
 
 	return apiObject
 }
 
-func expandStorageInfo(tfMap map[string]interface{}) *kafka.StorageInfo {
+func expandConnectivityInfo(tfMap map[string]any) *types.ConnectivityInfo {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.StorageInfo{}
+	apiObject := &types.ConnectivityInfo{}
 
-	if v, ok := tfMap["ebs_storage_info"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.EbsStorageInfo = expandEBSStorageInfo(v[0].(map[string]interface{}))
+	if v, ok := tfMap["network_type"].(string); ok && v != "" {
+		apiObject.NetworkType = types.NetworkType(v)
+	}
+
+	if v, ok := tfMap["public_access"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.PublicAccess = expandPublicAccess(v[0].(map[string]any))
+	}
+
+	if v, ok := tfMap["vpc_connectivity"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.VpcConnectivity = expandVPCConnectivity(v[0].(map[string]any))
 	}
 
 	return apiObject
 }
 
-func expandEBSStorageInfo(tfMap map[string]interface{}) *kafka.EBSStorageInfo {
+func expandStorageInfo(tfMap map[string]any) *types.StorageInfo {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.EBSStorageInfo{}
+	apiObject := &types.StorageInfo{}
 
-	if v, ok := tfMap["provisioned_throughput"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.ProvisionedThroughput = expandProvisionedThroughput(v[0].(map[string]interface{}))
-	}
-
-	if v, ok := tfMap["volume_size"].(int); ok && v != 0 {
-		apiObject.VolumeSize = aws.Int64(int64(v))
+	if v, ok := tfMap["ebs_storage_info"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.EbsStorageInfo = expandEBSStorageInfo(v[0].(map[string]any))
 	}
 
 	return apiObject
 }
 
-func expandProvisionedThroughput(tfMap map[string]interface{}) *kafka.ProvisionedThroughput {
+func expandEBSStorageInfo(tfMap map[string]any) *types.EBSStorageInfo {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.ProvisionedThroughput{}
+	apiObject := &types.EBSStorageInfo{}
 
-	if v, ok := tfMap["enabled"].(bool); ok {
+	if v, ok := tfMap["provisioned_throughput"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.ProvisionedThroughput = expandProvisionedThroughput(v[0].(map[string]any))
+	}
+
+	if v, ok := tfMap[names.AttrVolumeSize].(int); ok && v != 0 {
+		apiObject.VolumeSize = aws.Int32(int32(v))
+	}
+
+	return apiObject
+}
+
+func expandProvisionedThroughput(tfMap map[string]any) *types.ProvisionedThroughput {
+	if tfMap == nil {
+		return nil
+	}
+
+	apiObject := &types.ProvisionedThroughput{}
+
+	if v, ok := tfMap[names.AttrEnabled].(bool); ok {
 		apiObject.Enabled = aws.Bool(v)
 	}
 
 	if v, ok := tfMap["volume_throughput"].(int); ok && v != 0 {
-		apiObject.VolumeThroughput = aws.Int64(int64(v))
+		apiObject.VolumeThroughput = aws.Int32(int32(v))
 	}
 
 	return apiObject
 }
 
-func expandPublicAccess(tfMap map[string]interface{}) *kafka.PublicAccess {
+func expandPublicAccess(tfMap map[string]any) *types.PublicAccess {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.PublicAccess{}
+	apiObject := &types.PublicAccess{}
 
-	if v, ok := tfMap["type"].(string); ok && v != "" {
+	if v, ok := tfMap[names.AttrType].(string); ok && v != "" {
 		apiObject.Type = aws.String(v)
 	}
 
 	return apiObject
 }
 
-func expandVPCConnectivity(tfMap map[string]interface{}) *kafka.VpcConnectivity {
+func expandVPCConnectivity(tfMap map[string]any) *types.VpcConnectivity {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.VpcConnectivity{}
+	apiObject := &types.VpcConnectivity{}
 
-	if v, ok := tfMap["client_authentication"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.ClientAuthentication = expandVPCConnectivityClientAuthentication(v[0].(map[string]interface{}))
+	if v, ok := tfMap["client_authentication"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.ClientAuthentication = expandVPCConnectivityClientAuthentication(v[0].(map[string]any))
 	}
 
 	return apiObject
 }
 
-func expandVPCConnectivityClientAuthentication(tfMap map[string]interface{}) *kafka.VpcConnectivityClientAuthentication {
+func expandVPCConnectivityClientAuthentication(tfMap map[string]any) *types.VpcConnectivityClientAuthentication {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.VpcConnectivityClientAuthentication{}
+	apiObject := &types.VpcConnectivityClientAuthentication{}
 
-	if v, ok := tfMap["sasl"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.Sasl = expandVPCConnectivitySASL(v[0].(map[string]interface{}))
+	if v, ok := tfMap["sasl"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.Sasl = expandVPCConnectivitySASL(v[0].(map[string]any))
 	}
 
 	if v, ok := tfMap["tls"].(bool); ok {
-		apiObject.Tls = &kafka.VpcConnectivityTls{
+		apiObject.Tls = &types.VpcConnectivityTls{
 			Enabled: aws.Bool(v),
 		}
 	}
@@ -1128,21 +1641,21 @@ func expandVPCConnectivityClientAuthentication(tfMap map[string]interface{}) *ka
 	return apiObject
 }
 
-func expandVPCConnectivitySASL(tfMap map[string]interface{}) *kafka.VpcConnectivitySasl {
+func expandVPCConnectivitySASL(tfMap map[string]any) *types.VpcConnectivitySasl {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.VpcConnectivitySasl{}
+	apiObject := &types.VpcConnectivitySasl{}
 
 	if v, ok := tfMap["iam"].(bool); ok {
-		apiObject.Iam = &kafka.VpcConnectivityIam{
+		apiObject.Iam = &types.VpcConnectivityIam{
 			Enabled: aws.Bool(v),
 		}
 	}
 
 	if v, ok := tfMap["scram"].(bool); ok {
-		apiObject.Scram = &kafka.VpcConnectivityScram{
+		apiObject.Scram = &types.VpcConnectivityScram{
 			Enabled: aws.Bool(v),
 		}
 	}
@@ -1150,23 +1663,23 @@ func expandVPCConnectivitySASL(tfMap map[string]interface{}) *kafka.VpcConnectiv
 	return apiObject
 }
 
-func expandClientAuthentication(tfMap map[string]interface{}) *kafka.ClientAuthentication {
+func expandClientAuthentication(tfMap map[string]any) *types.ClientAuthentication {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.ClientAuthentication{}
+	apiObject := &types.ClientAuthentication{}
 
-	if v, ok := tfMap["sasl"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.Sasl = expandSASL(v[0].(map[string]interface{}))
+	if v, ok := tfMap["sasl"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.Sasl = expandSASL(v[0].(map[string]any))
 	}
 
-	if v, ok := tfMap["tls"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.Tls = expandTLS(v[0].(map[string]interface{}))
+	if v, ok := tfMap["tls"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.Tls = expandTLS(v[0].(map[string]any))
 	}
 
 	if v, ok := tfMap["unauthenticated"].(bool); ok {
-		apiObject.Unauthenticated = &kafka.Unauthenticated{
+		apiObject.Unauthenticated = &types.Unauthenticated{
 			Enabled: aws.Bool(v),
 		}
 	}
@@ -1174,21 +1687,21 @@ func expandClientAuthentication(tfMap map[string]interface{}) *kafka.ClientAuthe
 	return apiObject
 }
 
-func expandSASL(tfMap map[string]interface{}) *kafka.Sasl {
+func expandSASL(tfMap map[string]any) *types.Sasl {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.Sasl{}
+	apiObject := &types.Sasl{}
 
 	if v, ok := tfMap["iam"].(bool); ok {
-		apiObject.Iam = &kafka.Iam{
+		apiObject.Iam = &types.Iam{
 			Enabled: aws.Bool(v),
 		}
 	}
 
 	if v, ok := tfMap["scram"].(bool); ok {
-		apiObject.Scram = &kafka.Scram{
+		apiObject.Scram = &types.Scram{
 			Enabled: aws.Bool(v),
 		}
 	}
@@ -1196,15 +1709,15 @@ func expandSASL(tfMap map[string]interface{}) *kafka.Sasl {
 	return apiObject
 }
 
-func expandTLS(tfMap map[string]interface{}) *kafka.Tls {
+func expandTLS(tfMap map[string]any) *types.Tls {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.Tls{}
+	apiObject := &types.Tls{}
 
 	if v, ok := tfMap["certificate_authority_arns"].(*schema.Set); ok && v.Len() > 0 {
-		apiObject.CertificateAuthorityArnList = flex.ExpandStringSet(v)
+		apiObject.CertificateAuthorityArnList = flex.ExpandStringValueSet(v)
 		apiObject.Enabled = aws.Bool(true)
 	} else {
 		apiObject.Enabled = aws.Bool(false)
@@ -1213,14 +1726,14 @@ func expandTLS(tfMap map[string]interface{}) *kafka.Tls {
 	return apiObject
 }
 
-func expandConfigurationInfo(tfMap map[string]interface{}) *kafka.ConfigurationInfo {
+func expandConfigurationInfo(tfMap map[string]any) *types.ConfigurationInfo {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.ConfigurationInfo{}
+	apiObject := &types.ConfigurationInfo{}
 
-	if v, ok := tfMap["arn"].(string); ok && v != "" {
+	if v, ok := tfMap[names.AttrARN].(string); ok && v != "" {
 		apiObject.Arn = aws.String(v)
 	}
 
@@ -1231,19 +1744,19 @@ func expandConfigurationInfo(tfMap map[string]interface{}) *kafka.ConfigurationI
 	return apiObject
 }
 
-func expandEncryptionInfo(tfMap map[string]interface{}) *kafka.EncryptionInfo {
+func expandEncryptionInfo(tfMap map[string]any) *types.EncryptionInfo {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.EncryptionInfo{}
+	apiObject := &types.EncryptionInfo{}
 
-	if v, ok := tfMap["encryption_in_transit"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.EncryptionInTransit = expandEncryptionInTransit(v[0].(map[string]interface{}))
+	if v, ok := tfMap["encryption_in_transit"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.EncryptionInTransit = expandEncryptionInTransit(v[0].(map[string]any))
 	}
 
 	if v, ok := tfMap["encryption_at_rest_kms_key_arn"].(string); ok && v != "" {
-		apiObject.EncryptionAtRest = &kafka.EncryptionAtRest{
+		apiObject.EncryptionAtRest = &types.EncryptionAtRest{
 			DataVolumeKMSKeyId: aws.String(v),
 		}
 	}
@@ -1251,15 +1764,15 @@ func expandEncryptionInfo(tfMap map[string]interface{}) *kafka.EncryptionInfo {
 	return apiObject
 }
 
-func expandEncryptionInTransit(tfMap map[string]interface{}) *kafka.EncryptionInTransit {
+func expandEncryptionInTransit(tfMap map[string]any) *types.EncryptionInTransit {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.EncryptionInTransit{}
+	apiObject := &types.EncryptionInTransit{}
 
 	if v, ok := tfMap["client_broker"].(string); ok && v != "" {
-		apiObject.ClientBroker = aws.String(v)
+		apiObject.ClientBroker = types.ClientBroker(v)
 	}
 
 	if v, ok := tfMap["in_cluster"].(bool); ok {
@@ -1269,50 +1782,50 @@ func expandEncryptionInTransit(tfMap map[string]interface{}) *kafka.EncryptionIn
 	return apiObject
 }
 
-func expandLoggingInfo(tfMap map[string]interface{}) *kafka.LoggingInfo {
+func expandLoggingInfo(tfMap map[string]any) *types.LoggingInfo {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.LoggingInfo{}
+	apiObject := &types.LoggingInfo{}
 
-	if v, ok := tfMap["broker_logs"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.BrokerLogs = expandBrokerLogs(v[0].(map[string]interface{}))
+	if v, ok := tfMap["broker_logs"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.BrokerLogs = expandBrokerLogs(v[0].(map[string]any))
 	}
 
 	return apiObject
 }
 
-func expandBrokerLogs(tfMap map[string]interface{}) *kafka.BrokerLogs {
+func expandBrokerLogs(tfMap map[string]any) *types.BrokerLogs {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.BrokerLogs{}
+	apiObject := &types.BrokerLogs{}
 
-	if v, ok := tfMap["cloudwatch_logs"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.CloudWatchLogs = expandCloudWatchLogs(v[0].(map[string]interface{}))
+	if v, ok := tfMap[names.AttrCloudWatchLogs].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.CloudWatchLogs = expandCloudWatchLogs(v[0].(map[string]any))
 	}
 
-	if v, ok := tfMap["firehose"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.Firehose = expandFirehose(v[0].(map[string]interface{}))
+	if v, ok := tfMap["firehose"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.Firehose = expandFirehose(v[0].(map[string]any))
 	}
 
-	if v, ok := tfMap["s3"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.S3 = expandS3(v[0].(map[string]interface{}))
+	if v, ok := tfMap["s3"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.S3 = expandS3(v[0].(map[string]any))
 	}
 
 	return apiObject
 }
 
-func expandCloudWatchLogs(tfMap map[string]interface{}) *kafka.CloudWatchLogs {
+func expandCloudWatchLogs(tfMap map[string]any) *types.CloudWatchLogs {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.CloudWatchLogs{}
+	apiObject := &types.CloudWatchLogs{}
 
-	if v, ok := tfMap["enabled"].(bool); ok {
+	if v, ok := tfMap[names.AttrEnabled].(bool); ok {
 		apiObject.Enabled = aws.Bool(v)
 	}
 
@@ -1323,84 +1836,84 @@ func expandCloudWatchLogs(tfMap map[string]interface{}) *kafka.CloudWatchLogs {
 	return apiObject
 }
 
-func expandFirehose(tfMap map[string]interface{}) *kafka.Firehose {
+func expandFirehose(tfMap map[string]any) *types.Firehose {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.Firehose{}
+	apiObject := &types.Firehose{}
 
 	if v, ok := tfMap["delivery_stream"].(string); ok && v != "" {
 		apiObject.DeliveryStream = aws.String(v)
 	}
 
-	if v, ok := tfMap["enabled"].(bool); ok {
+	if v, ok := tfMap[names.AttrEnabled].(bool); ok {
 		apiObject.Enabled = aws.Bool(v)
 	}
 
 	return apiObject
 }
 
-func expandS3(tfMap map[string]interface{}) *kafka.S3 {
+func expandS3(tfMap map[string]any) *types.S3 {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.S3{}
+	apiObject := &types.S3{}
 
-	if v, ok := tfMap["bucket"].(string); ok && v != "" {
+	if v, ok := tfMap[names.AttrBucket].(string); ok && v != "" {
 		apiObject.Bucket = aws.String(v)
 	}
 
-	if v, ok := tfMap["enabled"].(bool); ok {
+	if v, ok := tfMap[names.AttrEnabled].(bool); ok {
 		apiObject.Enabled = aws.Bool(v)
 	}
 
-	if v, ok := tfMap["prefix"].(string); ok && v != "" {
+	if v, ok := tfMap[names.AttrPrefix].(string); ok && v != "" {
 		apiObject.Prefix = aws.String(v)
 	}
 
 	return apiObject
 }
 
-func expandOpenMonitoringInfo(tfMap map[string]interface{}) *kafka.OpenMonitoringInfo {
+func expandOpenMonitoringInfo(tfMap map[string]any) *types.OpenMonitoringInfo {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.OpenMonitoringInfo{}
+	apiObject := &types.OpenMonitoringInfo{}
 
-	if v, ok := tfMap["prometheus"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.Prometheus = expandPrometheusInfo(v[0].(map[string]interface{}))
+	if v, ok := tfMap["prometheus"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.Prometheus = expandPrometheusInfo(v[0].(map[string]any))
 	}
 
 	return apiObject
 }
 
-func expandPrometheusInfo(tfMap map[string]interface{}) *kafka.PrometheusInfo {
+func expandPrometheusInfo(tfMap map[string]any) *types.PrometheusInfo {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.PrometheusInfo{}
+	apiObject := &types.PrometheusInfo{}
 
-	if v, ok := tfMap["jmx_exporter"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.JmxExporter = expandJmxExporterInfo(v[0].(map[string]interface{}))
+	if v, ok := tfMap["jmx_exporter"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.JmxExporter = expandJmxExporterInfo(v[0].(map[string]any))
 	}
 
-	if v, ok := tfMap["node_exporter"].([]interface{}); ok && len(v) > 0 && v[0] != nil {
-		apiObject.NodeExporter = expandNodeExporterInfo(v[0].(map[string]interface{}))
+	if v, ok := tfMap["node_exporter"].([]any); ok && len(v) > 0 && v[0] != nil {
+		apiObject.NodeExporter = expandNodeExporterInfo(v[0].(map[string]any))
 	}
 
 	return apiObject
 }
 
-func expandJmxExporterInfo(tfMap map[string]interface{}) *kafka.JmxExporterInfo {
+func expandJmxExporterInfo(tfMap map[string]any) *types.JmxExporterInfo {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.JmxExporterInfo{}
+	apiObject := &types.JmxExporterInfo{}
 
 	if v, ok := tfMap["enabled_in_broker"].(bool); ok {
 		apiObject.EnabledInBroker = aws.Bool(v)
@@ -1409,12 +1922,12 @@ func expandJmxExporterInfo(tfMap map[string]interface{}) *kafka.JmxExporterInfo 
 	return apiObject
 }
 
-func expandNodeExporterInfo(tfMap map[string]interface{}) *kafka.NodeExporterInfo {
+func expandNodeExporterInfo(tfMap map[string]any) *types.NodeExporterInfo {
 	if tfMap == nil {
 		return nil
 	}
 
-	apiObject := &kafka.NodeExporterInfo{}
+	apiObject := &types.NodeExporterInfo{}
 
 	if v, ok := tfMap["enabled_in_broker"].(bool); ok {
 		apiObject.EnabledInBroker = aws.Bool(v)
@@ -1423,31 +1936,43 @@ func expandNodeExporterInfo(tfMap map[string]interface{}) *kafka.NodeExporterInf
 	return apiObject
 }
 
-func flattenBrokerNodeGroupInfo(apiObject *kafka.BrokerNodeGroupInfo) map[string]interface{} {
+func expandRebalancing(tfMap map[string]any) *types.Rebalancing {
+	if tfMap == nil {
+		return nil
+	}
+
+	apiObject := &types.Rebalancing{}
+
+	if v, ok := tfMap[names.AttrStatus].(string); ok && v != "" {
+		apiObject.Status = types.RebalancingStatus(v)
+	}
+
+	return apiObject
+}
+
+func flattenBrokerNodeGroupInfo(apiObject *types.BrokerNodeGroupInfo) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
-
-	if v := apiObject.BrokerAZDistribution; v != nil {
-		tfMap["az_distribution"] = aws.StringValue(v)
+	tfMap := map[string]any{
+		"az_distribution": apiObject.BrokerAZDistribution,
 	}
 
 	if v := apiObject.ClientSubnets; v != nil {
-		tfMap["client_subnets"] = aws.StringValueSlice(v)
+		tfMap["client_subnets"] = v
 	}
 
 	if v := apiObject.ConnectivityInfo; v != nil {
-		tfMap["connectivity_info"] = []interface{}{flattenConnectivityInfo(v)}
+		tfMap["connectivity_info"] = []any{flattenConnectivityInfo(v)}
 	}
 
 	if v := apiObject.InstanceType; v != nil {
-		tfMap["instance_type"] = aws.StringValue(v)
+		tfMap[names.AttrInstanceType] = aws.ToString(v)
 	}
 
 	if v := apiObject.SecurityGroups; v != nil {
-		tfMap["security_groups"] = aws.StringValueSlice(v)
+		tfMap[names.AttrSecurityGroups] = v
 	}
 
 	if v := apiObject.StorageInfo; v != nil {
@@ -1457,423 +1982,423 @@ func flattenBrokerNodeGroupInfo(apiObject *kafka.BrokerNodeGroupInfo) map[string
 	return tfMap
 }
 
-func flattenConnectivityInfo(apiObject *kafka.ConnectivityInfo) map[string]interface{} {
+func flattenConnectivityInfo(apiObject *types.ConnectivityInfo) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
+
+	if v := apiObject.NetworkType; v != "" {
+		tfMap["network_type"] = v
+	}
 
 	if v := apiObject.PublicAccess; v != nil {
-		tfMap["public_access"] = []interface{}{flattenPublicAccess(v)}
+		tfMap["public_access"] = []any{flattenPublicAccess(v)}
 	}
 
 	if v := apiObject.VpcConnectivity; v != nil {
-		tfMap["vpc_connectivity"] = []interface{}{flattenVPCConnectivity(v)}
+		tfMap["vpc_connectivity"] = []any{flattenVPCConnectivity(v)}
 	}
 
 	return tfMap
 }
 
-func flattenStorageInfo(apiObject *kafka.StorageInfo) []interface{} {
+func flattenStorageInfo(apiObject *types.StorageInfo) []any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.EbsStorageInfo; v != nil {
 		tfMap["ebs_storage_info"] = flattenEBSStorageInfo(v)
 	}
 
-	return []interface{}{tfMap}
+	return []any{tfMap}
 }
 
-func flattenEBSStorageInfo(apiObject *kafka.EBSStorageInfo) []interface{} {
+func flattenEBSStorageInfo(apiObject *types.EBSStorageInfo) []any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.ProvisionedThroughput; v != nil {
 		tfMap["provisioned_throughput"] = flattenProvisionedThroughput(v)
 	}
 
 	if v := apiObject.VolumeSize; v != nil {
-		tfMap["volume_size"] = aws.Int64Value(v)
+		tfMap[names.AttrVolumeSize] = aws.ToInt32(v)
 	}
 
-	return []interface{}{tfMap}
+	return []any{tfMap}
 }
 
-func flattenProvisionedThroughput(apiObject *kafka.ProvisionedThroughput) []interface{} {
+func flattenProvisionedThroughput(apiObject *types.ProvisionedThroughput) []any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.Enabled; v != nil {
-		tfMap["enabled"] = aws.BoolValue(v)
+		tfMap[names.AttrEnabled] = aws.ToBool(v)
 	}
 
 	if v := apiObject.VolumeThroughput; v != nil {
-		tfMap["volume_throughput"] = aws.Int64Value(v)
+		tfMap["volume_throughput"] = aws.ToInt32(v)
 	}
 
-	return []interface{}{tfMap}
+	return []any{tfMap}
 }
 
-func flattenPublicAccess(apiObject *kafka.PublicAccess) map[string]interface{} {
+func flattenPublicAccess(apiObject *types.PublicAccess) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.Type; v != nil {
-		tfMap["type"] = aws.StringValue(v)
+		tfMap[names.AttrType] = aws.ToString(v)
 	}
 
 	return tfMap
 }
 
-func flattenVPCConnectivity(apiObject *kafka.VpcConnectivity) map[string]interface{} {
+func flattenVPCConnectivity(apiObject *types.VpcConnectivity) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 	if v := apiObject.ClientAuthentication; v != nil {
-		tfMap["client_authentication"] = []interface{}{flattenVPCConnectivityClientAuthentication(v)}
+		tfMap["client_authentication"] = []any{flattenVPCConnectivityClientAuthentication(v)}
 	}
 
 	return tfMap
 }
 
-func flattenVPCConnectivityClientAuthentication(apiObject *kafka.VpcConnectivityClientAuthentication) map[string]interface{} {
+func flattenVPCConnectivityClientAuthentication(apiObject *types.VpcConnectivityClientAuthentication) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.Sasl; v != nil {
-		tfMap["sasl"] = []interface{}{(flattenVPCConnectivitySASL(v))}
+		tfMap["sasl"] = []any{(flattenVPCConnectivitySASL(v))}
 	}
 
 	if v := apiObject.Tls; v != nil {
 		if v := v.Enabled; v != nil {
-			tfMap["tls"] = aws.BoolValue(v)
+			tfMap["tls"] = aws.ToBool(v)
 		}
 	}
 
 	return tfMap
 }
 
-func flattenVPCConnectivitySASL(apiObject *kafka.VpcConnectivitySasl) map[string]interface{} {
+func flattenVPCConnectivitySASL(apiObject *types.VpcConnectivitySasl) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.Iam; v != nil {
 		if v := v.Enabled; v != nil {
-			tfMap["iam"] = aws.BoolValue(v)
+			tfMap["iam"] = aws.ToBool(v)
 		}
 	}
 
 	if v := apiObject.Scram; v != nil {
 		if v := v.Enabled; v != nil {
-			tfMap["scram"] = aws.BoolValue(v)
+			tfMap["scram"] = aws.ToBool(v)
 		}
 	}
 
 	return tfMap
 }
 
-func flattenClientAuthentication(apiObject *kafka.ClientAuthentication) map[string]interface{} {
+func flattenClientAuthentication(apiObject *types.ClientAuthentication) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.Sasl; v != nil {
-		tfMap["sasl"] = []interface{}{flattenSASL(v)}
+		tfMap["sasl"] = []any{flattenSASL(v)}
 	}
 
 	if v := apiObject.Tls; v != nil {
-		tfMap["tls"] = []interface{}{flattenTLS(v)}
+		tfMap["tls"] = []any{flattenTLS(v)}
 	}
 
 	if v := apiObject.Unauthenticated; v != nil {
 		if v := v.Enabled; v != nil {
-			tfMap["unauthenticated"] = aws.BoolValue(v)
+			tfMap["unauthenticated"] = aws.ToBool(v)
 		}
 	}
 
 	return tfMap
 }
 
-func flattenSASL(apiObject *kafka.Sasl) map[string]interface{} {
+func flattenSASL(apiObject *types.Sasl) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.Iam; v != nil {
 		if v := v.Enabled; v != nil {
-			tfMap["iam"] = aws.BoolValue(v)
+			tfMap["iam"] = aws.ToBool(v)
 		}
 	}
 
 	if v := apiObject.Scram; v != nil {
 		if v := v.Enabled; v != nil {
-			tfMap["scram"] = aws.BoolValue(v)
+			tfMap["scram"] = aws.ToBool(v)
 		}
 	}
 
 	return tfMap
 }
 
-func flattenTLS(apiObject *kafka.Tls) map[string]interface{} {
+func flattenTLS(apiObject *types.Tls) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
-	if v := apiObject.CertificateAuthorityArnList; v != nil && aws.BoolValue(apiObject.Enabled) {
-		tfMap["certificate_authority_arns"] = aws.StringValueSlice(v)
+	if v := apiObject.CertificateAuthorityArnList; v != nil && aws.ToBool(apiObject.Enabled) {
+		tfMap["certificate_authority_arns"] = v
 	}
 
 	return tfMap
 }
 
-func flattenBrokerSoftwareInfo(apiObject *kafka.BrokerSoftwareInfo) map[string]interface{} {
+func flattenBrokerSoftwareInfo(apiObject *types.BrokerSoftwareInfo) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.ConfigurationArn; v != nil {
-		tfMap["arn"] = aws.StringValue(v)
+		tfMap[names.AttrARN] = aws.ToString(v)
 	}
 
 	if v := apiObject.ConfigurationRevision; v != nil {
-		tfMap["revision"] = aws.Int64Value(v)
+		tfMap["revision"] = aws.ToInt64(v)
 	}
 
 	return tfMap
 }
 
-func flattenEncryptionInfo(apiObject *kafka.EncryptionInfo) map[string]interface{} {
+func flattenEncryptionInfo(apiObject *types.EncryptionInfo) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.EncryptionAtRest; v != nil {
 		if v := v.DataVolumeKMSKeyId; v != nil {
-			tfMap["encryption_at_rest_kms_key_arn"] = aws.StringValue(v)
+			tfMap["encryption_at_rest_kms_key_arn"] = aws.ToString(v)
 		}
 	}
 
 	if v := apiObject.EncryptionInTransit; v != nil {
-		tfMap["encryption_in_transit"] = []interface{}{flattenEncryptionInTransit(v)}
+		tfMap["encryption_in_transit"] = []any{flattenEncryptionInTransit(v)}
 	}
 
 	return tfMap
 }
 
-func flattenEncryptionInTransit(apiObject *kafka.EncryptionInTransit) map[string]interface{} {
+func flattenEncryptionInTransit(apiObject *types.EncryptionInTransit) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
-
-	if v := apiObject.ClientBroker; v != nil {
-		tfMap["client_broker"] = aws.StringValue(v)
+	tfMap := map[string]any{
+		"client_broker": apiObject.ClientBroker,
 	}
 
 	if v := apiObject.InCluster; v != nil {
-		tfMap["in_cluster"] = aws.BoolValue(v)
+		tfMap["in_cluster"] = aws.ToBool(v)
 	}
 
 	return tfMap
 }
 
-func flattenLoggingInfo(apiObject *kafka.LoggingInfo) map[string]interface{} {
+func flattenLoggingInfo(apiObject *types.LoggingInfo) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.BrokerLogs; v != nil {
-		tfMap["broker_logs"] = []interface{}{flattenBrokerLogs(v)}
+		tfMap["broker_logs"] = []any{flattenBrokerLogs(v)}
 	}
 
 	return tfMap
 }
 
-func flattenBrokerLogs(apiObject *kafka.BrokerLogs) map[string]interface{} {
+func flattenBrokerLogs(apiObject *types.BrokerLogs) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.CloudWatchLogs; v != nil {
-		tfMap["cloudwatch_logs"] = []interface{}{flattenCloudWatchLogs(v)}
+		tfMap[names.AttrCloudWatchLogs] = []any{flattenCloudWatchLogs(v)}
 	}
 
 	if v := apiObject.Firehose; v != nil {
-		tfMap["firehose"] = []interface{}{flattenFirehose(v)}
+		tfMap["firehose"] = []any{flattenFirehose(v)}
 	}
 
 	if v := apiObject.S3; v != nil {
-		tfMap["s3"] = []interface{}{flattenS3(v)}
+		tfMap["s3"] = []any{flattenS3(v)}
 	}
 
 	return tfMap
 }
 
-func flattenCloudWatchLogs(apiObject *kafka.CloudWatchLogs) map[string]interface{} {
+func flattenCloudWatchLogs(apiObject *types.CloudWatchLogs) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.Enabled; v != nil {
-		tfMap["enabled"] = aws.BoolValue(v)
+		tfMap[names.AttrEnabled] = aws.ToBool(v)
 	}
 
 	if v := apiObject.LogGroup; v != nil {
-		tfMap["log_group"] = aws.StringValue(v)
+		tfMap["log_group"] = aws.ToString(v)
 	}
 
 	return tfMap
 }
 
-func flattenFirehose(apiObject *kafka.Firehose) map[string]interface{} {
+func flattenFirehose(apiObject *types.Firehose) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.DeliveryStream; v != nil {
-		tfMap["delivery_stream"] = aws.StringValue(v)
+		tfMap["delivery_stream"] = aws.ToString(v)
 	}
 
 	if v := apiObject.Enabled; v != nil {
-		tfMap["enabled"] = aws.BoolValue(v)
+		tfMap[names.AttrEnabled] = aws.ToBool(v)
 	}
 
 	return tfMap
 }
 
-func flattenS3(apiObject *kafka.S3) map[string]interface{} {
+func flattenS3(apiObject *types.S3) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.Bucket; v != nil {
-		tfMap["bucket"] = aws.StringValue(v)
+		tfMap[names.AttrBucket] = aws.ToString(v)
 	}
 
 	if v := apiObject.Enabled; v != nil {
-		tfMap["enabled"] = aws.BoolValue(v)
+		tfMap[names.AttrEnabled] = aws.ToBool(v)
 	}
 
 	if v := apiObject.Prefix; v != nil {
-		tfMap["prefix"] = aws.StringValue(v)
+		tfMap[names.AttrPrefix] = aws.ToString(v)
 	}
 
 	return tfMap
 }
 
-func flattenOpenMonitoring(apiObject *kafka.OpenMonitoring) map[string]interface{} {
+func flattenOpenMonitoring(apiObject *types.OpenMonitoring) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.Prometheus; v != nil {
-		tfMap["prometheus"] = []interface{}{flattenPrometheus(v)}
+		tfMap["prometheus"] = []any{flattenPrometheus(v)}
 	}
 
 	return tfMap
 }
 
-func flattenPrometheus(apiObject *kafka.Prometheus) map[string]interface{} {
+func flattenPrometheus(apiObject *types.Prometheus) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.JmxExporter; v != nil {
-		tfMap["jmx_exporter"] = []interface{}{flattenJmxExporter(v)}
+		tfMap["jmx_exporter"] = []any{flattenJmxExporter(v)}
 	}
 
 	if v := apiObject.NodeExporter; v != nil {
-		tfMap["node_exporter"] = []interface{}{flattenNodeExporter(v)}
+		tfMap["node_exporter"] = []any{flattenNodeExporter(v)}
 	}
 
 	return tfMap
 }
 
-func flattenJmxExporter(apiObject *kafka.JmxExporter) map[string]interface{} {
+func flattenJmxExporter(apiObject *types.JmxExporter) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.EnabledInBroker; v != nil {
-		tfMap["enabled_in_broker"] = aws.BoolValue(v)
+		tfMap["enabled_in_broker"] = aws.ToBool(v)
 	}
 
 	return tfMap
 }
 
-func flattenNodeExporter(apiObject *kafka.NodeExporter) map[string]interface{} {
+func flattenNodeExporter(apiObject *types.NodeExporter) map[string]any {
 	if apiObject == nil {
 		return nil
 	}
 
-	tfMap := map[string]interface{}{}
+	tfMap := map[string]any{}
 
 	if v := apiObject.EnabledInBroker; v != nil {
-		tfMap["enabled_in_broker"] = aws.BoolValue(v)
+		tfMap["enabled_in_broker"] = aws.ToBool(v)
 	}
 
 	return tfMap
 }
 
-func refreshClusterVersion(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
-	conn := meta.(*conns.AWSClient).KafkaConn(ctx)
-
-	cluster, err := FindClusterByARN(ctx, conn, d.Id())
-
-	if err != nil {
-		return fmt.Errorf("reading MSK Cluster (%s): %w", d.Id(), err)
+func flattenRebalancing(apiObject *types.Rebalancing) map[string]any {
+	if apiObject == nil {
+		return nil
 	}
 
-	d.Set("current_version", cluster.CurrentVersion)
+	tfMap := map[string]any{
+		names.AttrStatus: apiObject.Status,
+	}
 
-	return nil
+	return tfMap
 }

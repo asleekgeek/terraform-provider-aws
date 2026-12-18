@@ -1,50 +1,57 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package events_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/eventbridge"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	awspolicy "github.com/hashicorp/awspolicyequivalence"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
+	"github.com/hashicorp/terraform-plugin-testing/config"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tfevents "github.com/hashicorp/terraform-provider-aws/internal/service/events"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccEventsBusPolicy_basic(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_cloudwatch_event_bus_policy.test"
-	rstring := sdkacctest.RandString(5)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, eventbridge.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.EventsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckBusDestroy(ctx),
+		CheckDestroy:             testAccCheckBusPolicyDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccBusPolicyConfig_basic(rstring),
+				ConfigDirectory: config.StaticDirectory("testdata/BusPolicy/basic/"),
+				ConfigVariables: config.Variables{
+					acctest.CtRName: config.StringVariable(rName),
+				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckBusPolicyExists(ctx, resourceName),
-					testAccBusPolicyDocument(ctx, resourceName),
+					testAccCheckBusPolicyExists(ctx, t, resourceName),
+					testAccBusPolicyDocument(ctx, t, resourceName),
 				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
 			},
 			{
-				Config: testAccBusPolicyConfig_update(rstring),
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckBusPolicyExists(ctx, resourceName),
-					testAccBusPolicyDocument(ctx, resourceName),
-				),
-			},
-			{
+				ConfigDirectory: config.StaticDirectory("testdata/BusPolicy/basic/"),
+				ConfigVariables: config.Variables{
+					acctest.CtRName: config.StringVariable(rName),
+				},
 				ResourceName:      resourceName,
 				ImportState:       true,
 				ImportStateVerify: true,
@@ -53,27 +60,116 @@ func TestAccEventsBusPolicy_basic(t *testing.T) {
 	})
 }
 
+func TestAccEventsBusPolicy_update(t *testing.T) {
+	ctx := acctest.Context(t)
+	resourceName := "aws_cloudwatch_event_bus_policy.test"
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+
+	acctest.ParallelTest(ctx, t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
+		ErrorCheck:               acctest.ErrorCheck(t, names.EventsServiceID),
+		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
+		CheckDestroy:             testAccCheckBusPolicyDestroy(ctx, t),
+		Steps: []resource.TestStep{
+			{
+				ConfigDirectory: config.StaticDirectory("testdata/BusPolicy/basic/"),
+				ConfigVariables: config.Variables{
+					acctest.CtRName: config.StringVariable(rName),
+				},
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckBusPolicyExists(ctx, t, resourceName),
+					testAccBusPolicyDocument(ctx, t, resourceName),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
+			},
+			{
+				ConfigDirectory: config.StaticDirectory("testdata/BusPolicy/update/"),
+				ConfigVariables: config.Variables{
+					acctest.CtRName: config.StringVariable(rName),
+				},
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckBusPolicyExists(ctx, t, resourceName),
+					testAccBusPolicyDocument(ctx, t, resourceName),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+			},
+		},
+	})
+}
+
 func TestAccEventsBusPolicy_ignoreEquivalent(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_cloudwatch_event_bus_policy.test"
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, eventbridge.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.EventsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckBusDestroy(ctx),
+		CheckDestroy:             testAccCheckBusPolicyDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBusPolicyConfig_order(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckBusPolicyExists(ctx, resourceName),
-					testAccBusPolicyDocument(ctx, resourceName),
+					testAccCheckBusPolicyExists(ctx, t, resourceName),
+					testAccBusPolicyDocument(ctx, t, resourceName),
 				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
 			},
 			{
-				Config:   testAccBusPolicyConfig_newOrder(rName),
-				PlanOnly: true,
+				Config: testAccBusPolicyConfig_newOrder(rName),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionNoop),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionNoop),
+					},
+				},
+			},
+		},
+	})
+}
+
+func TestAccEventsBusPolicy_default(t *testing.T) {
+	ctx := acctest.Context(t)
+	resourceName := "aws_cloudwatch_event_bus_policy.test"
+
+	acctest.ParallelTest(ctx, t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
+		ErrorCheck:               acctest.ErrorCheck(t, names.EventsServiceID),
+		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
+		CheckDestroy:             testAccCheckBusPolicyDestroy(ctx, t),
+		Steps: []resource.TestStep{
+			{
+				ConfigDirectory: config.StaticDirectory("testdata/BusPolicy/default/"),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckBusPolicyExists(ctx, t, resourceName),
+					testAccBusPolicyDocument(ctx, t, resourceName),
+				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
+			},
+			{
+				ConfigDirectory:   config.StaticDirectory("testdata/BusPolicy/default/"),
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
 			},
 		},
 	})
@@ -82,165 +178,134 @@ func TestAccEventsBusPolicy_ignoreEquivalent(t *testing.T) {
 func TestAccEventsBusPolicy_disappears(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_cloudwatch_event_bus_policy.test"
-	rstring := sdkacctest.RandString(5)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, eventbridge.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.EventsServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckBusDestroy(ctx),
+		CheckDestroy:             testAccCheckBusPolicyDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccBusPolicyConfig_basic(rstring),
+				ConfigDirectory: config.StaticDirectory("testdata/BusPolicy/basic/"),
+				ConfigVariables: config.Variables{
+					acctest.CtRName: config.StringVariable(rName),
+				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckBusPolicyExists(ctx, resourceName),
-					acctest.CheckResourceDisappears(ctx, acctest.Provider, tfevents.ResourceBusPolicy(), resourceName),
+					testAccCheckBusPolicyExists(ctx, t, resourceName),
+					acctest.CheckSDKResourceDisappears(ctx, t, tfevents.ResourceBusPolicy(), resourceName),
 				),
 				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
 			},
 		},
 	})
 }
 
-func testAccCheckBusPolicyExists(ctx context.Context, pr string) resource.TestCheckFunc {
-	return func(state *terraform.State) error {
-		eventBusResource, ok := state.RootModule().Resources[pr]
-		if !ok {
-			return fmt.Errorf("Not found: %s", pr)
-		}
+func TestAccEventsBusPolicy_disappears_EventBus(t *testing.T) {
+	ctx := acctest.Context(t)
+	resourceName := "aws_cloudwatch_event_bus_policy.test"
+	parentResourceName := "aws_cloudwatch_event_bus.test"
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-		if eventBusResource.Primary.ID == "" {
-			return fmt.Errorf("No ID is set")
-		}
+	acctest.ParallelTest(ctx, t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
+		ErrorCheck:               acctest.ErrorCheck(t, names.EventsServiceID),
+		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
+		CheckDestroy:             testAccCheckBusPolicyDestroy(ctx, t),
+		Steps: []resource.TestStep{
+			{
+				ConfigDirectory: config.StaticDirectory("testdata/BusPolicy/basic/"),
+				ConfigVariables: config.Variables{
+					acctest.CtRName: config.StringVariable(rName),
+				},
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckBusPolicyExists(ctx, t, resourceName),
+					acctest.CheckSDKResourceDisappears(ctx, t, tfevents.ResourceBus(), parentResourceName),
+				),
+				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(parentResourceName, plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(parentResourceName, plancheck.ResourceActionCreate),
+					},
+				},
+			},
+		},
+	})
+}
 
-		eventBusName := eventBusResource.Primary.ID
+func testAccCheckBusPolicyDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		conn := acctest.ProviderMeta(ctx, t).EventsClient(ctx)
 
-		input := &eventbridge.DescribeEventBusInput{
-			Name: aws.String(eventBusName),
-		}
+		for _, rs := range s.RootModule().Resources {
+			if rs.Type != "aws_cloudwatch_event_bus_policy" {
+				continue
+			}
 
-		conn := acctest.Provider.Meta().(*conns.AWSClient).EventsConn(ctx)
-		describedEventBus, err := conn.DescribeEventBusWithContext(ctx, input)
+			_, err := tfevents.FindEventBusPolicyByName(ctx, conn, rs.Primary.ID)
 
-		if err != nil {
-			return fmt.Errorf("Reading EventBridge bus policy for '%s' failed: %w", pr, err)
-		}
-		if describedEventBus.Policy == nil || len(*describedEventBus.Policy) == 0 {
-			return fmt.Errorf("Not found: %s", pr)
+			if retry.NotFound(err) {
+				continue
+			}
+
+			if err != nil {
+				return err
+			}
+
+			return fmt.Errorf("EventBridge Event Bus Policy %s still exists", rs.Primary.ID)
 		}
 
 		return nil
 	}
 }
 
-func testAccBusPolicyDocument(ctx context.Context, pr string) resource.TestCheckFunc {
+func testAccCheckBusPolicyExists(ctx context.Context, t *testing.T, n string) resource.TestCheckFunc {
 	return func(state *terraform.State) error {
-		eventBusPolicyResource, ok := state.RootModule().Resources[pr]
+		rs, ok := state.RootModule().Resources[n]
 		if !ok {
-			return fmt.Errorf("Not found: %s", pr)
+			return fmt.Errorf("Not found: %s", n)
 		}
 
-		if eventBusPolicyResource.Primary.ID == "" {
-			return fmt.Errorf("No ID is set")
+		conn := acctest.ProviderMeta(ctx, t).EventsClient(ctx)
+
+		_, err := tfevents.FindEventBusPolicyByName(ctx, conn, rs.Primary.ID)
+
+		return err
+	}
+}
+
+func testAccBusPolicyDocument(ctx context.Context, t *testing.T, n string) resource.TestCheckFunc {
+	return func(state *terraform.State) error {
+		rs, ok := state.RootModule().Resources[n]
+		if !ok {
+			return fmt.Errorf("Not found: %s", n)
 		}
 
-		eventBusName := eventBusPolicyResource.Primary.ID
+		conn := acctest.ProviderMeta(ctx, t).EventsClient(ctx)
 
-		input := &eventbridge.DescribeEventBusInput{
-			Name: aws.String(eventBusName),
-		}
+		policy, err := tfevents.FindEventBusPolicyByName(ctx, conn, rs.Primary.ID)
 
-		conn := acctest.Provider.Meta().(*conns.AWSClient).EventsConn(ctx)
-		describedEventBus, err := conn.DescribeEventBusWithContext(ctx, input)
 		if err != nil {
-			return fmt.Errorf("Reading EventBridge bus policy for '%s' failed: %w", pr, err)
+			return err
 		}
 
-		if describedEventBus.Policy == nil || len(*describedEventBus.Policy) == 0 {
-			return fmt.Errorf("Not found: %s", pr)
-		}
-
-		if equivalent, err := awspolicy.PoliciesAreEquivalent(eventBusPolicyResource.Primary.Attributes["policy"], aws.StringValue(describedEventBus.Policy)); err != nil || !equivalent {
-			return fmt.Errorf("EventBridge bus policy not equivalent for '%s'", pr)
+		if equivalent, err := awspolicy.PoliciesAreEquivalent(rs.Primary.Attributes[names.AttrPolicy], aws.ToString(policy)); err != nil || !equivalent {
+			return errors.New(`EventBridge Event Bus Policies not equivalent`)
 		}
 
 		return nil
 	}
-}
-
-func testAccBusPolicyConfig_basic(name string) string {
-	return fmt.Sprintf(`
-resource "aws_cloudwatch_event_bus" "test" {
-  name = %[1]q
-}
-
-data "aws_iam_policy_document" "access" {
-  statement {
-    sid    = "test-resource-policy"
-    effect = "Allow"
-    principals {
-      identifiers = ["ecs.amazonaws.com"]
-      type        = "Service"
-    }
-    actions = [
-      "events:PutEvents",
-      "events:PutRule"
-    ]
-    resources = [
-      aws_cloudwatch_event_bus.test.arn,
-    ]
-  }
-}
-
-resource "aws_cloudwatch_event_bus_policy" "test" {
-  policy         = data.aws_iam_policy_document.access.json
-  event_bus_name = aws_cloudwatch_event_bus.test.name
-}
-`, name)
-}
-
-func testAccBusPolicyConfig_update(name string) string {
-	return fmt.Sprintf(`
-resource "aws_cloudwatch_event_bus" "test" {
-  name = %[1]q
-}
-
-data "aws_iam_policy_document" "access" {
-  statement {
-    sid    = "test-resource-policy-1"
-    effect = "Allow"
-    principals {
-      identifiers = ["ecs.amazonaws.com"]
-      type        = "Service"
-    }
-    actions = [
-      "events:PutEvents",
-    ]
-    resources = [
-      aws_cloudwatch_event_bus.test.arn,
-    ]
-  }
-  statement {
-    sid    = "test-resource-policy-2"
-    effect = "Allow"
-    principals {
-      identifiers = ["ecs.amazonaws.com"]
-      type        = "Service"
-    }
-    actions = [
-      "events:PutRule"
-    ]
-    resources = [
-      aws_cloudwatch_event_bus.test.arn,
-    ]
-  }
-}
-
-resource "aws_cloudwatch_event_bus_policy" "test" {
-  policy         = data.aws_iam_policy_document.access.json
-  event_bus_name = aws_cloudwatch_event_bus.test.name
-}
-`, name)
 }
 
 func testAccBusPolicyConfig_order(rName string) string {

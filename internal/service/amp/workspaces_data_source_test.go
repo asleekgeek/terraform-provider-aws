@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package amp_test
@@ -7,24 +7,23 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/service/prometheusservice"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccAMPWorkspacesDataSource_basic(t *testing.T) { // nosemgrep:ci.caps0-in-func-name
 	ctx := acctest.Context(t)
-	rCount := sdkacctest.RandIntRange(1, 4)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rCount := acctest.RandIntRange(t, 1, 4)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	dataSourceName := "data.aws_prometheus_workspaces.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
-			acctest.PreCheckPartitionHasService(t, prometheusservice.EndpointsID)
+			acctest.PreCheckPartitionHasService(t, names.AMPEndpointID)
 		},
-		ErrorCheck:                acctest.ErrorCheck(t, prometheusservice.EndpointsID),
+		ErrorCheck:                acctest.ErrorCheck(t, names.AMPServiceID),
 		PreventPostDestroyRefresh: true,
 		ProtoV5ProviderFactories:  acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
@@ -45,16 +44,16 @@ func TestAccAMPWorkspacesDataSource_basic(t *testing.T) { // nosemgrep:ci.caps0-
 
 func TestAccAMPWorkspacesDataSource_aliasPrefix(t *testing.T) { // nosemgrep:ci.caps0-in-func-name
 	ctx := acctest.Context(t)
-	rCount := sdkacctest.RandIntRange(1, 4)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rCount := acctest.RandIntRange(t, 1, 4)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	dataSourceName := "data.aws_prometheus_workspaces.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck: func() {
 			acctest.PreCheck(ctx, t)
-			acctest.PreCheckPartitionHasService(t, prometheusservice.EndpointsID)
+			acctest.PreCheckPartitionHasService(t, names.AMPEndpointID)
 		},
-		ErrorCheck:                acctest.ErrorCheck(t, prometheusservice.EndpointsID),
+		ErrorCheck:                acctest.ErrorCheck(t, names.AMPServiceID),
 		PreventPostDestroyRefresh: true,
 		ProtoV5ProviderFactories:  acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{

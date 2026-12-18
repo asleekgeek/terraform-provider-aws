@@ -1,123 +1,118 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
-
-//go:build sweep
-// +build sweep
 
 package kafka
 
 import (
-	"fmt"
+	"context"
 	"log"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/kafka"
-	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/kafka"
+	"github.com/aws/aws-sdk-go-v2/service/kafka/types"
+	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	"github.com/hashicorp/terraform-provider-aws/internal/sweep"
+	"github.com/hashicorp/terraform-provider-aws/internal/sweep/awsv2"
 )
 
-func init() {
-	resource.AddTestSweepers("aws_msk_cluster", &resource.Sweeper{
-		Name: "aws_msk_cluster",
-		F:    sweepClusters,
-		Dependencies: []string{
-			"aws_mskconnect_connector",
-		},
-	})
-
-	resource.AddTestSweepers("aws_msk_configuration", &resource.Sweeper{
-		Name: "aws_msk_configuration",
-		F:    sweepConfigurations,
-		Dependencies: []string{
-			"aws_msk_cluster",
-		},
-	})
+func RegisterSweepers() {
+	awsv2.Register("aws_msk_cluster", sweepClusters, "aws_mskconnect_connector", "aws_msk_replicator")
+	awsv2.Register("aws_msk_configuration", sweepConfigurations, "aws_msk_cluster")
+	awsv2.Register("aws_msk_replicator", sweepReplicators)
 }
 
-func sweepClusters(region string) error {
-	ctx := sweep.Context(region)
-	client, err := sweep.SharedRegionalSweepClient(ctx, region)
-	if err != nil {
-		return fmt.Errorf("error getting client: %s", err)
-	}
-	input := &kafka.ListClustersV2Input{}
-	conn := client.KafkaConn(ctx)
+func sweepClusters(ctx context.Context, client *conns.AWSClient) ([]sweep.Sweepable, error) {
+	conn := client.KafkaClient(ctx)
+	var input kafka.ListClustersV2Input
 	sweepResources := make([]sweep.Sweepable, 0)
 
-	err = conn.ListClustersV2PagesWithContext(ctx, input, func(page *kafka.ListClustersV2Output, lastPage bool) bool {
-		if page == nil {
-			return !lastPage
+	pages := kafka.NewListClustersV2Paginator(conn, &input)
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+
+		if err != nil {
+			return nil, err
 		}
 
 		for _, v := range page.ClusterInfoList {
-			r := ResourceCluster()
+			arn := aws.ToString(v.ClusterArn)
+
+			if state := v.State; state == types.ClusterStateDeleting {
+				log.Printf("[INFO] Skipping MSK Cluster %s: State=%s", arn, state)
+				continue
+			}
+
+			r := resourceCluster()
 			d := r.Data(nil)
-			d.SetId(aws.StringValue(v.ClusterArn))
+			d.SetId(arn)
 
 			sweepResources = append(sweepResources, sweep.NewSweepResource(r, d, client))
 		}
-
-		return !lastPage
-	})
-
-	if sweep.SkipSweepError(err) {
-		log.Printf("[WARN] Skipping MSK Cluster sweep for %s: %s", region, err)
-		return nil
 	}
 
-	if err != nil {
-		return fmt.Errorf("error listing MSK Clusters (%s): %w", region, err)
-	}
-
-	err = sweep.SweepOrchestrator(ctx, sweepResources)
-
-	if err != nil {
-		return fmt.Errorf("error sweeping MSK Clusters (%s): %w", region, err)
-	}
-
-	return nil
+	return sweepResources, nil
 }
 
-func sweepConfigurations(region string) error {
-	ctx := sweep.Context(region)
-	client, err := sweep.SharedRegionalSweepClient(ctx, region)
-	if err != nil {
-		return fmt.Errorf("error getting client: %s", err)
-	}
-	conn := client.KafkaConn(ctx)
-
+func sweepConfigurations(ctx context.Context, client *conns.AWSClient) ([]sweep.Sweepable, error) {
+	conn := client.KafkaClient(ctx)
+	var input kafka.ListConfigurationsInput
 	sweepResources := make([]sweep.Sweepable, 0)
 
-	input := &kafka.ListConfigurationsInput{}
-	err = conn.ListConfigurationsPagesWithContext(ctx, input, func(page *kafka.ListConfigurationsOutput, lastPage bool) bool {
-		if page == nil {
-			return !lastPage
+	pages := kafka.NewListConfigurationsPaginator(conn, &input)
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+
+		if err != nil {
+			return nil, err
 		}
 
 		for _, v := range page.Configurations {
-			r := ResourceConfiguration()
+			arn := aws.ToString(v.Arn)
+
+			if state := v.State; state == types.ConfigurationStateDeleting {
+				log.Printf("[INFO] Skipping MSK Configuration %s: State=%s", arn, state)
+				continue
+			}
+
+			r := resourceConfiguration()
 			d := r.Data(nil)
-			d.SetId(aws.StringValue(v.Arn))
+			d.SetId(arn)
 
 			sweepResources = append(sweepResources, sweep.NewSweepResource(r, d, client))
 		}
-
-		return !lastPage
-	})
-
-	if sweep.SkipSweepError(err) {
-		log.Printf("[WARN] Skipping MSK Configuration sweep for %s: %s", region, err)
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("error listing MSK Configurations (%s): %w", region, err)
 	}
 
-	err = sweep.SweepOrchestrator(ctx, sweepResources)
+	return sweepResources, nil
+}
 
-	if err != nil {
-		return fmt.Errorf("error sweeping MSK Configurations (%s): %w", region, err)
+func sweepReplicators(ctx context.Context, client *conns.AWSClient) ([]sweep.Sweepable, error) {
+	conn := client.KafkaClient(ctx)
+	var input kafka.ListReplicatorsInput
+	sweepResources := make([]sweep.Sweepable, 0)
+
+	pages := kafka.NewListReplicatorsPaginator(conn, &input)
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+
+		if err != nil {
+			return nil, err
+		}
+
+		for _, v := range page.Replicators {
+			arn := aws.ToString(v.ReplicatorArn)
+
+			if state := v.ReplicatorState; state == types.ReplicatorStateDeleting {
+				log.Printf("[INFO] Skipping MSK Replicator %s: State=%s", arn, state)
+				continue
+			}
+
+			r := resourceReplicator()
+			d := r.Data(nil)
+			d.SetId(arn)
+
+			sweepResources = append(sweepResources, sweep.NewSweepResource(r, d, client))
+		}
 	}
 
-	return nil
+	return sweepResources, nil
 }

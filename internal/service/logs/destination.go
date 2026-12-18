@@ -1,21 +1,29 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package logs
 
 import (
 	"context"
+	"fmt"
+	"iter"
 	"log"
 	"time"
 
-	"github.com/YakDriver/regexache"
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/cloudwatchlogs"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
+	lazyvalidation "github.com/hashicorp/terraform-provider-aws/internal/sdkv2/validation/lazy"
+	tfslices "github.com/hashicorp/terraform-provider-aws/internal/slices"
 	tftags "github.com/hashicorp/terraform-provider-aws/internal/tags"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
 	"github.com/hashicorp/terraform-provider-aws/internal/verify"
@@ -24,6 +32,9 @@ import (
 
 // @SDKResource("aws_cloudwatch_log_destination", name="Destination")
 // @Tags(identifierAttribute="arn")
+// @IdentityAttribute("name")
+// @Testing(existsType="github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types;awstypes;awstypes.Destination")
+// @Testing(preIdentityVersion="v6.51.0")
 func resourceDestination() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceDestinationCreate,
@@ -31,39 +42,35 @@ func resourceDestination() *schema.Resource {
 		UpdateWithoutTimeout: resourceDestinationUpdate,
 		DeleteWithoutTimeout: resourceDestinationDelete,
 
-		Importer: &schema.ResourceImporter{
-			StateContext: schema.ImportStatePassthroughContext,
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrARN: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				names.AttrName: {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+					ValidateFunc: validation.Any(
+						validation.StringLenBetween(1, 512),
+						lazyvalidation.StringMatch(`[^:*]*`, ""),
+					),
+				},
+				names.AttrRoleARN: {
+					Type:         schema.TypeString,
+					Required:     true,
+					ValidateFunc: verify.ValidARN,
+				},
+				names.AttrTags:    tftags.TagsSchema(),
+				names.AttrTagsAll: tftags.TagsSchemaOptionalComputedWarnShouldBeComputedOnly(),
+				names.AttrTargetARN: {
+					Type:         schema.TypeString,
+					Required:     true,
+					ValidateFunc: verify.ValidARN,
+				},
+			}
 		},
-
-		Schema: map[string]*schema.Schema{
-			"arn": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"name": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-				ValidateFunc: validation.Any(
-					validation.StringLenBetween(1, 512),
-					validation.StringMatch(regexache.MustCompile(`[^:*]*`), ""),
-				),
-			},
-			"role_arn": {
-				Type:         schema.TypeString,
-				Required:     true,
-				ValidateFunc: verify.ValidARN,
-			},
-			names.AttrTags:    tftags.TagsSchema(),
-			names.AttrTagsAll: tftags.TagsSchemaComputed(),
-			"target_arn": {
-				Type:         schema.TypeString,
-				Required:     true,
-				ValidateFunc: verify.ValidARN,
-			},
-		},
-
-		CustomizeDiff: verify.SetTagsDiff,
 	}
 }
 
@@ -71,129 +78,142 @@ const (
 	propagationTimeout = 2 * time.Minute
 )
 
-func resourceDestinationCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).LogsConn(ctx)
+func resourceDestinationCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).LogsClient(ctx)
 
-	name := d.Get("name").(string)
-	input := &cloudwatchlogs.PutDestinationInput{
+	name := d.Get(names.AttrName).(string)
+	input := cloudwatchlogs.PutDestinationInput{
 		DestinationName: aws.String(name),
-		RoleArn:         aws.String(d.Get("role_arn").(string)),
-		TargetArn:       aws.String(d.Get("target_arn").(string)),
+		RoleArn:         aws.String(d.Get(names.AttrRoleARN).(string)),
+		TargetArn:       aws.String(d.Get(names.AttrTargetARN).(string)),
 	}
 
-	outputRaw, err := tfresource.RetryWhenAWSErrCodeEquals(ctx, propagationTimeout, func() (interface{}, error) {
-		return conn.PutDestinationWithContext(ctx, input)
-	}, cloudwatchlogs.ErrCodeInvalidParameterException)
+	output, err := tfresource.RetryWhenIsA[*cloudwatchlogs.PutDestinationOutput, *awstypes.InvalidParameterException](ctx, propagationTimeout, func(ctx context.Context) (*cloudwatchlogs.PutDestinationOutput, error) {
+		return conn.PutDestination(ctx, &input)
+	})
 
 	if err != nil {
-		return diag.Errorf("creating CloudWatch Logs Destination (%s): %s", name, err)
+		return sdkdiag.AppendErrorf(diags, "creating CloudWatch Logs Destination (%s): %s", name, err)
 	}
 
-	destination := outputRaw.(*cloudwatchlogs.PutDestinationOutput).Destination
-	d.SetId(aws.StringValue(destination.DestinationName))
+	destination := output.Destination
+	d.SetId(aws.ToString(destination.DestinationName))
 
 	// Although PutDestinationInput has a Tags field, specifying tags there results in
 	// "InvalidParameterException: Could not deliver test message to specified destination. Check if the destination is valid."
-	if err := createTags(ctx, conn, aws.StringValue(destination.Arn), getTagsIn(ctx)); err != nil {
-		return diag.Errorf("setting CloudWatch Logs Destination (%s) tags: %s", d.Id(), err)
+	if err := createTags(ctx, conn, aws.ToString(destination.Arn), getTagsIn(ctx)); err != nil {
+		return sdkdiag.AppendErrorf(diags, "setting CloudWatch Logs Destination (%s) tags: %s", d.Id(), err)
 	}
 
-	return resourceDestinationRead(ctx, d, meta)
+	return append(diags, resourceDestinationRead(ctx, d, meta)...)
 }
 
-func resourceDestinationRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).LogsConn(ctx)
+func resourceDestinationRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).LogsClient(ctx)
 
-	destination, err := FindDestinationByName(ctx, conn, d.Id())
+	destination, err := findDestinationByName(ctx, conn, d.Id())
 
-	if !d.IsNewResource() && tfresource.NotFound(err) {
+	if !d.IsNewResource() && retry.NotFound(err) {
 		log.Printf("[WARN] CloudWatch Logs Destination (%s) not found, removing from state", d.Id())
 		d.SetId("")
-		return nil
+		return diags
 	}
 
 	if err != nil {
-		return diag.Errorf("reading CloudWatch Logs Destination (%s): %s", d.Id(), err)
+		return sdkdiag.AppendErrorf(diags, "reading CloudWatch Logs Destination (%s): %s", d.Id(), err)
 	}
 
-	d.Set("arn", destination.Arn)
-	d.Set("name", destination.DestinationName)
-	d.Set("role_arn", destination.RoleArn)
-	d.Set("target_arn", destination.TargetArn)
+	d.Set(names.AttrARN, destination.Arn)
+	d.Set(names.AttrName, destination.DestinationName)
+	d.Set(names.AttrRoleARN, destination.RoleArn)
+	d.Set(names.AttrTargetARN, destination.TargetArn)
 
-	return nil
+	return diags
 }
 
-func resourceDestinationUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).LogsConn(ctx)
+func resourceDestinationUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).LogsClient(ctx)
 
-	if d.HasChangesExcept("tags", "tags_all") {
-		input := &cloudwatchlogs.PutDestinationInput{
+	if d.HasChangesExcept(names.AttrTags, names.AttrTagsAll) {
+		input := cloudwatchlogs.PutDestinationInput{
 			DestinationName: aws.String(d.Id()),
-			RoleArn:         aws.String(d.Get("role_arn").(string)),
-			TargetArn:       aws.String(d.Get("target_arn").(string)),
+			RoleArn:         aws.String(d.Get(names.AttrRoleARN).(string)),
+			TargetArn:       aws.String(d.Get(names.AttrTargetARN).(string)),
 		}
 
-		_, err := tfresource.RetryWhenAWSErrCodeEquals(ctx, propagationTimeout, func() (interface{}, error) {
-			return conn.PutDestinationWithContext(ctx, input)
-		}, cloudwatchlogs.ErrCodeInvalidParameterException)
+		_, err := tfresource.RetryWhenIsA[any, *awstypes.InvalidParameterException](ctx, propagationTimeout, func(ctx context.Context) (any, error) {
+			return conn.PutDestination(ctx, &input)
+		})
 
 		if err != nil {
-			return diag.Errorf("updating CloudWatch Logs Destination (%s): %s", d.Id(), err)
+			return sdkdiag.AppendErrorf(diags, "updating CloudWatch Logs Destination (%s): %s", d.Id(), err)
 		}
 	}
 
-	return resourceDestinationRead(ctx, d, meta)
+	return append(diags, resourceDestinationRead(ctx, d, meta)...)
 }
 
-func resourceDestinationDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).LogsConn(ctx)
+func resourceDestinationDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).LogsClient(ctx)
 
 	log.Printf("[INFO] Deleting CloudWatch Logs Destination: %s", d.Id())
-	_, err := conn.DeleteDestinationWithContext(ctx, &cloudwatchlogs.DeleteDestinationInput{
+	input := cloudwatchlogs.DeleteDestinationInput{
 		DestinationName: aws.String(d.Id()),
-	})
+	}
+	_, err := conn.DeleteDestination(ctx, &input)
 
-	if tfawserr.ErrCodeEquals(err, cloudwatchlogs.ErrCodeResourceNotFoundException) {
-		return nil
+	if errs.IsA[*awstypes.ResourceNotFoundException](err) {
+		return diags
 	}
 
 	if err != nil {
-		return diag.Errorf("deleting CloudWatch Logs Destination (%s): %s", d.Id(), err)
+		return sdkdiag.AppendErrorf(diags, "deleting CloudWatch Logs Destination (%s): %s", d.Id(), err)
 	}
 
-	return nil
+	return diags
 }
 
-func FindDestinationByName(ctx context.Context, conn *cloudwatchlogs.CloudWatchLogs, name string) (*cloudwatchlogs.Destination, error) {
-	input := &cloudwatchlogs.DescribeDestinationsInput{
+func findDestinationByName(ctx context.Context, conn *cloudwatchlogs.Client, name string) (*awstypes.Destination, error) {
+	input := cloudwatchlogs.DescribeDestinationsInput{
 		DestinationNamePrefix: aws.String(name),
 	}
-	var output *cloudwatchlogs.Destination
 
-	err := conn.DescribeDestinationsPagesWithContext(ctx, input, func(page *cloudwatchlogs.DescribeDestinationsOutput, lastPage bool) bool {
-		if page == nil {
-			return !lastPage
-		}
+	return findDestination(ctx, conn, &input, tfslices.WithFilter(func(v awstypes.Destination) bool {
+		return aws.ToString(v.DestinationName) == name
+	}), tfslices.WithReturnFirstMatch[awstypes.Destination]())
+}
 
-		for _, v := range page.Destinations {
-			if aws.StringValue(v.DestinationName) == name {
-				output = v
-
-				return false
-			}
-		}
-
-		return !lastPage
-	})
+func findDestination(ctx context.Context, conn *cloudwatchlogs.Client, input *cloudwatchlogs.DescribeDestinationsInput, optFns ...tfslices.FinderOptionsFunc[awstypes.Destination]) (*awstypes.Destination, error) {
+	output, err := findDestinations(ctx, conn, input, optFns...)
 
 	if err != nil {
 		return nil, err
 	}
 
-	if output == nil {
-		return nil, tfresource.NewEmptyResultError(input)
-	}
+	return tfresource.AssertSingleValueResult(output)
+}
 
-	return output, nil
+func findDestinations(ctx context.Context, conn *cloudwatchlogs.Client, input *cloudwatchlogs.DescribeDestinationsInput, optFns ...tfslices.FinderOptionsFunc[awstypes.Destination]) ([]awstypes.Destination, error) {
+	return tfslices.CollectAndConcatWithError(listDestinationPages(ctx, conn, input), optFns...)
+}
+
+func listDestinationPages(ctx context.Context, conn *cloudwatchlogs.Client, input *cloudwatchlogs.DescribeDestinationsInput, optFns ...func(*cloudwatchlogs.Options)) iter.Seq2[[]awstypes.Destination, error] {
+	return func(yield func([]awstypes.Destination, error) bool) {
+		pages := cloudwatchlogs.NewDescribeDestinationsPaginator(conn, input)
+		for pages.HasMorePages() {
+			page, err := pages.NextPage(ctx, optFns...)
+			if err != nil {
+				yield(nil, fmt.Errorf("listing CloudWatch Logs Destinations: %w", err))
+				return
+			}
+
+			if !yield(page.Destinations, nil) {
+				return
+			}
+		}
+	}
 }

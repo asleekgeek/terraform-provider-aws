@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package evidently
@@ -6,14 +6,12 @@ package evidently
 import (
 	"context"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/cloudwatchevidently"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
-	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	"github.com/aws/aws-sdk-go-v2/service/evidently"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 )
 
-func statusFeature(ctx context.Context, conn *cloudwatchevidently.CloudWatchEvidently, id string) retry.StateRefreshFunc {
-	return func() (interface{}, string, error) {
+func statusFeature(conn *evidently.Client, id string) retry.StateRefreshFunc {
+	return func(ctx context.Context) (any, string, error) {
 		featureName, projectNameOrARN, err := FeatureParseID(id)
 
 		if err != nil {
@@ -22,7 +20,7 @@ func statusFeature(ctx context.Context, conn *cloudwatchevidently.CloudWatchEvid
 
 		output, err := FindFeatureWithProjectNameorARN(ctx, conn, featureName, projectNameOrARN)
 
-		if tfresource.NotFound(err) {
+		if retry.NotFound(err) {
 			return nil, "", nil
 		}
 
@@ -30,12 +28,12 @@ func statusFeature(ctx context.Context, conn *cloudwatchevidently.CloudWatchEvid
 			return nil, "", err
 		}
 
-		return output, aws.StringValue(output.Status), nil
+		return output, string(output.Status), nil
 	}
 }
 
-func statusLaunch(ctx context.Context, conn *cloudwatchevidently.CloudWatchEvidently, id string) retry.StateRefreshFunc {
-	return func() (interface{}, string, error) {
+func statusLaunch(conn *evidently.Client, id string) retry.StateRefreshFunc {
+	return func(ctx context.Context) (any, string, error) {
 		launchName, projectNameOrARN, err := LaunchParseID(id)
 
 		if err != nil {
@@ -44,7 +42,7 @@ func statusLaunch(ctx context.Context, conn *cloudwatchevidently.CloudWatchEvide
 
 		output, err := FindLaunchWithProjectNameorARN(ctx, conn, launchName, projectNameOrARN)
 
-		if tfresource.NotFound(err) {
+		if retry.NotFound(err) {
 			return nil, "", nil
 		}
 
@@ -52,15 +50,15 @@ func statusLaunch(ctx context.Context, conn *cloudwatchevidently.CloudWatchEvide
 			return nil, "", err
 		}
 
-		return output, aws.StringValue(output.Status), nil
+		return output, string(output.Status), nil
 	}
 }
 
-func statusProject(ctx context.Context, conn *cloudwatchevidently.CloudWatchEvidently, id string) retry.StateRefreshFunc {
-	return func() (interface{}, string, error) {
+func statusProject(conn *evidently.Client, id string) retry.StateRefreshFunc {
+	return func(ctx context.Context) (any, string, error) {
 		output, err := FindProjectByNameOrARN(ctx, conn, id)
 
-		if tfresource.NotFound(err) {
+		if retry.NotFound(err) {
 			return nil, "", nil
 		}
 
@@ -68,6 +66,6 @@ func statusProject(ctx context.Context, conn *cloudwatchevidently.CloudWatchEvid
 			return nil, "", err
 		}
 
-		return output, aws.StringValue(output.Status), nil
+		return output, string(output.Status), nil
 	}
 }

@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package iot_test
@@ -8,24 +8,24 @@ import (
 	"testing"
 
 	"github.com/YakDriver/regexache"
-	"github.com/aws/aws-sdk-go/service/iot"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccIoTEndpointDataSource_basic(t *testing.T) {
 	ctx := acctest.Context(t)
 	dataSourceName := "data.aws_iot_endpoint.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, iot.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.IoTServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccEndpointDataSourceConfig_basic,
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestMatchResourceAttr(dataSourceName, "endpoint_address", regexache.MustCompile(fmt.Sprintf("^[a-z0-9]+(-ats)?.iot.%s.amazonaws.com$", acctest.Region()))),
+					resource.TestMatchResourceAttr(dataSourceName, "endpoint_address", regexache.MustCompile(fmt.Sprintf("^[0-9a-z]+(-ats)?.iot.%s.amazonaws.com$", acctest.Region()))),
 				),
 			},
 		},
@@ -36,15 +36,15 @@ func TestAccIoTEndpointDataSource_EndpointType_iotCredentialProvider(t *testing.
 	ctx := acctest.Context(t)
 	dataSourceName := "data.aws_iot_endpoint.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, iot.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.IoTServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccEndpointDataSourceConfig_type("iot:CredentialProvider"),
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestMatchResourceAttr(dataSourceName, "endpoint_address", regexache.MustCompile(fmt.Sprintf("^[a-z0-9]+.credentials.iot.%s.amazonaws.com$", acctest.Region()))),
+					resource.TestMatchResourceAttr(dataSourceName, "endpoint_address", regexache.MustCompile(fmt.Sprintf("^[0-9a-z]+.credentials.iot.%s.amazonaws.com$", acctest.Region()))),
 				),
 			},
 		},
@@ -55,15 +55,15 @@ func TestAccIoTEndpointDataSource_EndpointType_iotData(t *testing.T) {
 	ctx := acctest.Context(t)
 	dataSourceName := "data.aws_iot_endpoint.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, iot.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.IoTServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccEndpointDataSourceConfig_type("iot:Data"),
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestMatchResourceAttr(dataSourceName, "endpoint_address", regexache.MustCompile(fmt.Sprintf("^[a-z0-9]+.iot.%s.amazonaws.com$", acctest.Region()))),
+					resource.TestMatchResourceAttr(dataSourceName, "endpoint_address", regexache.MustCompile(fmt.Sprintf("^[0-9a-z]+.iot.%s.amazonaws.com$", acctest.Region()))),
 				),
 			},
 		},
@@ -74,15 +74,15 @@ func TestAccIoTEndpointDataSource_EndpointType_iotDataATS(t *testing.T) {
 	ctx := acctest.Context(t)
 	dataSourceName := "data.aws_iot_endpoint.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, iot.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.IoTServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccEndpointDataSourceConfig_type("iot:Data-ATS"),
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestMatchResourceAttr(dataSourceName, "endpoint_address", regexache.MustCompile(fmt.Sprintf("^[a-z0-9]+-ats.iot.%s.amazonaws.com$", acctest.Region()))),
+					resource.TestMatchResourceAttr(dataSourceName, "endpoint_address", regexache.MustCompile(fmt.Sprintf("^[0-9a-z]+-ats.iot.%s.amazonaws.com$", acctest.Region()))),
 				),
 			},
 		},
@@ -93,15 +93,15 @@ func TestAccIoTEndpointDataSource_EndpointType_iotJobs(t *testing.T) {
 	ctx := acctest.Context(t)
 	dataSourceName := "data.aws_iot_endpoint.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, iot.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.IoTServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccEndpointDataSourceConfig_type("iot:Jobs"),
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestMatchResourceAttr(dataSourceName, "endpoint_address", regexache.MustCompile(fmt.Sprintf("^[a-z0-9]+.jobs.iot.%s.amazonaws.com$", acctest.Region()))),
+					resource.TestMatchResourceAttr(dataSourceName, "endpoint_address", regexache.MustCompile(fmt.Sprintf("^[0-9a-z]+.jobs.iot.%s.amazonaws.com$", acctest.Region()))),
 				),
 			},
 		},

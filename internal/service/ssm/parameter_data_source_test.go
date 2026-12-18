@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package ssm_test
@@ -7,41 +7,41 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/service/ssm"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccSSMParameterDataSource_basic(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "data.aws_ssm_parameter.test"
-	name := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	name := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, ssm.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccParameterDataSourceConfig_basic(name, "false"),
+				Config: testAccParameterDataSourceConfig_basic(name, false),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttrPair(resourceName, "arn", "aws_ssm_parameter.test", "arn"),
-					resource.TestCheckResourceAttr(resourceName, "name", name),
-					resource.TestCheckResourceAttr(resourceName, "type", "String"),
-					resource.TestCheckResourceAttr(resourceName, "value", "TestValue"),
-					resource.TestCheckResourceAttr(resourceName, "with_decryption", "false"),
-					resource.TestCheckResourceAttrSet(resourceName, "version"),
+					resource.TestCheckResourceAttrPair(resourceName, names.AttrARN, "aws_ssm_parameter.test", names.AttrARN),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, name),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "String"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrValue, "TestValue"),
+					resource.TestCheckResourceAttr(resourceName, "with_decryption", acctest.CtFalse),
+					resource.TestCheckResourceAttrSet(resourceName, names.AttrVersion),
 				),
 			},
 			{
-				Config: testAccParameterDataSourceConfig_basic(name, "true"),
+				Config: testAccParameterDataSourceConfig_basic(name, true),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttrPair(resourceName, "arn", "aws_ssm_parameter.test", "arn"),
-					resource.TestCheckResourceAttr(resourceName, "name", name),
-					resource.TestCheckResourceAttr(resourceName, "type", "String"),
-					resource.TestCheckResourceAttr(resourceName, "value", "TestValue"),
-					resource.TestCheckResourceAttr(resourceName, "with_decryption", "true"),
+					resource.TestCheckResourceAttrPair(resourceName, names.AttrARN, "aws_ssm_parameter.test", names.AttrARN),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, name),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "String"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrValue, "TestValue"),
+					resource.TestCheckResourceAttr(resourceName, "with_decryption", acctest.CtTrue),
 				),
 			},
 		},
@@ -51,21 +51,21 @@ func TestAccSSMParameterDataSource_basic(t *testing.T) {
 func TestAccSSMParameterDataSource_fullPath(t *testing.T) {
 	ctx := acctest.Context(t)
 	resourceName := "data.aws_ssm_parameter.test"
-	name := sdkacctest.RandomWithPrefix("/tf-acc-test/tf-acc-test")
+	name := acctest.RandomWithPrefix(t, "/tf-acc-test/tf-acc-test")
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, ssm.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccParameterDataSourceConfig_basic(name, "false"),
+				Config: testAccParameterDataSourceConfig_basic(name, false),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttrPair(resourceName, "arn", "aws_ssm_parameter.test", "arn"),
-					resource.TestCheckResourceAttr(resourceName, "name", name),
-					resource.TestCheckResourceAttr(resourceName, "type", "String"),
-					resource.TestCheckResourceAttr(resourceName, "value", "TestValue"),
-					resource.TestCheckResourceAttr(resourceName, "with_decryption", "false"),
+					resource.TestCheckResourceAttrPair(resourceName, names.AttrARN, "aws_ssm_parameter.test", names.AttrARN),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, name),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "String"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrValue, "TestValue"),
+					resource.TestCheckResourceAttr(resourceName, "with_decryption", acctest.CtFalse),
 				),
 			},
 		},
@@ -74,21 +74,21 @@ func TestAccSSMParameterDataSource_fullPath(t *testing.T) {
 
 func TestAccSSMParameterDataSource_insecureValue(t *testing.T) {
 	ctx := acctest.Context(t)
-	var param ssm.Parameter
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	var param awstypes.Parameter
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_ssm_parameter.test"
 	dataSourceName := "data.aws_ssm_parameter.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, ssm.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SSMServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckParameterDestroy(ctx),
+		CheckDestroy:             testAccCheckParameterDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccParameterConfig_insecureValue(rName, "String"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckParameterExists(ctx, dataSourceName, &param),
+					testAccCheckParameterExists(ctx, t, dataSourceName, &param),
 					resource.TestCheckResourceAttrPair(dataSourceName, "insecure_value", resourceName, "insecure_value"),
 				),
 			},
@@ -96,17 +96,17 @@ func TestAccSSMParameterDataSource_insecureValue(t *testing.T) {
 	})
 }
 
-func testAccParameterDataSourceConfig_basic(name string, withDecryption string) string {
+func testAccParameterDataSourceConfig_basic(name string, withDecryption bool) string {
 	return fmt.Sprintf(`
 resource "aws_ssm_parameter" "test" {
-  name  = "%s"
+  name  = %[1]q
   type  = "String"
   value = "TestValue"
 }
 
 data "aws_ssm_parameter" "test" {
   name            = aws_ssm_parameter.test.name
-  with_decryption = %s
+  with_decryption = %[2]t
 }
 `, name, withDecryption)
 }

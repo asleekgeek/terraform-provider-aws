@@ -23,15 +23,18 @@ resource "aws_apigatewayv2_route_response" "example" {
 }
 ```
 
+-> **Note:** For WebSocket routes requiring two-way communication, add an `aws_apigatewayv2_route_response` to the route with `route_response_key = "$default"`. Only the `$default` route response is supported. Use an integration response to manipulate backend responses — see [Overview of integration responses](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-websocket-api-integration-responses.html#apigateway-websocket-api-integration-response-overview).
+
 ## Argument Reference
 
 This resource supports the following arguments:
 
 * `api_id` - (Required) API identifier.
+* `model_selection_expression` - (Optional) [Model selection expression](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-websocket-api-selection-expressions.html#apigateway-websocket-api-model-selection-expressions) for the route response.
+* `region` - (Optional) Region where this resource will be [managed](https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints). Defaults to the Region set in the [provider configuration](https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference).
+* `response_models` - (Optional) Response models for the route response.
 * `route_id` - (Required) Identifier of the [`aws_apigatewayv2_route`](/docs/providers/aws/r/apigatewayv2_route.html).
 * `route_response_key` - (Required) Route response key.
-* `model_selection_expression` - (Optional) The [model selection expression](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-websocket-api-selection-expressions.html#apigateway-websocket-api-model-selection-expressions) for the route response.
-* `response_models` - (Optional) Response models for the route response.
 
 ## Attribute Reference
 

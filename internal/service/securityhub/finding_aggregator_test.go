@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package securityhub_test
@@ -8,30 +8,32 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/aws/endpoints"
-	"github.com/aws/aws-sdk-go/service/securityhub"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
+	"github.com/YakDriver/regexache"
+	"github.com/hashicorp/aws-sdk-go-base/v2/endpoints"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tfsecurityhub "github.com/hashicorp/terraform-provider-aws/internal/service/securityhub"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func testAccFindingAggregator_basic(t *testing.T) {
 	ctx := acctest.Context(t)
-	resourceName := "aws_securityhub_finding_aggregator.test_aggregator"
+	resourceName := "aws_securityhub_finding_aggregator.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, securityhub.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SecurityHubServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckFindingAggregatorDestroy(ctx),
+		CheckDestroy:             testAccCheckFindingAggregatorDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccFindingAggregatorConfig_allRegions(),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckFindingAggregatorExists(ctx, resourceName),
+					testAccCheckFindingAggregatorExists(ctx, t, resourceName),
+					acctest.MatchResourceAttrRegionalARN(ctx, resourceName, names.AttrARN, "securityhub", regexache.MustCompile(`finding-aggregator/.+`)),
 					resource.TestCheckResourceAttr(resourceName, "linking_mode", "ALL_REGIONS"),
 					resource.TestCheckNoResourceAttr(resourceName, "specified_regions"),
 				),
@@ -44,7 +46,7 @@ func testAccFindingAggregator_basic(t *testing.T) {
 			{
 				Config: testAccFindingAggregatorConfig_specifiedRegions(),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckFindingAggregatorExists(ctx, resourceName),
+					testAccCheckFindingAggregatorExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "linking_mode", "SPECIFIED_REGIONS"),
 					resource.TestCheckResourceAttr(resourceName, "specified_regions.#", "3"),
 				),
@@ -52,9 +54,16 @@ func testAccFindingAggregator_basic(t *testing.T) {
 			{
 				Config: testAccFindingAggregatorConfig_allRegionsExceptSpecified(),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckFindingAggregatorExists(ctx, resourceName),
+					testAccCheckFindingAggregatorExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "linking_mode", "ALL_REGIONS_EXCEPT_SPECIFIED"),
 					resource.TestCheckResourceAttr(resourceName, "specified_regions.#", "2"),
+				),
+			},
+			{
+				Config: testAccFindingAggregatorConfig_NoRegions(),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckFindingAggregatorExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, "linking_mode", "NO_REGIONS"),
 				),
 			},
 		},
@@ -63,65 +72,61 @@ func testAccFindingAggregator_basic(t *testing.T) {
 
 func testAccFindingAggregator_disappears(t *testing.T) {
 	ctx := acctest.Context(t)
-	resourceName := "aws_securityhub_finding_aggregator.test_aggregator"
+	resourceName := "aws_securityhub_finding_aggregator.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, securityhub.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SecurityHubServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckFindingAggregatorDestroy(ctx),
+		CheckDestroy:             testAccCheckFindingAggregatorDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccFindingAggregatorConfig_allRegions(),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckFindingAggregatorExists(ctx, resourceName),
-					acctest.CheckResourceDisappears(ctx, acctest.Provider, tfsecurityhub.ResourceFindingAggregator(), resourceName),
+					testAccCheckFindingAggregatorExists(ctx, t, resourceName),
+					acctest.CheckSDKResourceDisappears(ctx, t, tfsecurityhub.ResourceFindingAggregator(), resourceName),
 				),
 				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("aws_securityhub_finding_aggregator.test", plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("aws_securityhub_finding_aggregator.test", plancheck.ResourceActionCreate),
+					},
+				},
 			},
 		},
 	})
 }
 
-func testAccCheckFindingAggregatorExists(ctx context.Context, n string) resource.TestCheckFunc {
+func testAccCheckFindingAggregatorExists(ctx context.Context, t *testing.T, n string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		rs, ok := s.RootModule().Resources[n]
 		if !ok {
 			return fmt.Errorf("Not found: %s", n)
 		}
 
-		if rs.Primary.ID == "" {
-			return fmt.Errorf("No Security Hub finding aggregator ID is set")
-		}
+		conn := acctest.ProviderMeta(ctx, t).SecurityHubClient(ctx)
 
-		conn := acctest.Provider.Meta().(*conns.AWSClient).SecurityHubConn(ctx)
+		_, err := tfsecurityhub.FindFindingAggregatorByARN(ctx, conn, rs.Primary.ID)
 
-		_, err := conn.GetFindingAggregatorWithContext(ctx, &securityhub.GetFindingAggregatorInput{
-			FindingAggregatorArn: &rs.Primary.ID,
-		})
-
-		if err != nil {
-			return fmt.Errorf("Failed to get finding aggregator: %s", err)
-		}
-
-		return nil
+		return err
 	}
 }
 
-func testAccCheckFindingAggregatorDestroy(ctx context.Context) resource.TestCheckFunc {
+func testAccCheckFindingAggregatorDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		conn := acctest.Provider.Meta().(*conns.AWSClient).SecurityHubConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).SecurityHubClient(ctx)
 
 		for _, rs := range s.RootModule().Resources {
 			if rs.Type != "aws_securityhub_finding_aggregator" {
 				continue
 			}
 
-			_, err := conn.GetFindingAggregatorWithContext(ctx, &securityhub.GetFindingAggregatorInput{
-				FindingAggregatorArn: &rs.Primary.ID,
-			})
+			_, err := tfsecurityhub.FindFindingAggregatorByARN(ctx, conn, rs.Primary.ID)
 
-			if tfawserr.ErrMessageContains(err, securityhub.ErrCodeInvalidAccessException, "not subscribed to AWS Security Hub") {
+			if retry.NotFound(err) {
 				continue
 			}
 
@@ -129,7 +134,7 @@ func testAccCheckFindingAggregatorDestroy(ctx context.Context) resource.TestChec
 				return err
 			}
 
-			return fmt.Errorf("Security Hub Finding Aggregator %s still exists", rs.Primary.ID)
+			return fmt.Errorf("Security Hub Finding Aggregator (%s) still exists", rs.Primary.ID)
 		}
 
 		return nil
@@ -138,38 +143,50 @@ func testAccCheckFindingAggregatorDestroy(ctx context.Context) resource.TestChec
 
 func testAccFindingAggregatorConfig_allRegions() string {
 	return `
-resource "aws_securityhub_account" "example" {}
+resource "aws_securityhub_account" "test" {}
 
-resource "aws_securityhub_finding_aggregator" "test_aggregator" {
+resource "aws_securityhub_finding_aggregator" "test" {
   linking_mode = "ALL_REGIONS"
 
-  depends_on = [aws_securityhub_account.example]
+  depends_on = [aws_securityhub_account.test]
 }
 `
 }
 
 func testAccFindingAggregatorConfig_specifiedRegions() string {
 	return fmt.Sprintf(`
-resource "aws_securityhub_account" "example" {}
+resource "aws_securityhub_account" "test" {}
 
-resource "aws_securityhub_finding_aggregator" "test_aggregator" {
+resource "aws_securityhub_finding_aggregator" "test" {
   linking_mode      = "SPECIFIED_REGIONS"
-  specified_regions = ["%s", "%s", "%s"]
+  specified_regions = [%[1]q, %[2]q, %[3]q]
 
-  depends_on = [aws_securityhub_account.example]
+  depends_on = [aws_securityhub_account.test]
 }
 `, endpoints.EuWest1RegionID, endpoints.EuWest2RegionID, endpoints.UsEast1RegionID)
 }
 
 func testAccFindingAggregatorConfig_allRegionsExceptSpecified() string {
 	return fmt.Sprintf(`
-resource "aws_securityhub_account" "example" {}
+resource "aws_securityhub_account" "test" {}
 
-resource "aws_securityhub_finding_aggregator" "test_aggregator" {
+resource "aws_securityhub_finding_aggregator" "test" {
   linking_mode      = "ALL_REGIONS_EXCEPT_SPECIFIED"
-  specified_regions = ["%s", "%s"]
+  specified_regions = [%[1]q, %[2]q]
 
-  depends_on = [aws_securityhub_account.example]
+  depends_on = [aws_securityhub_account.test]
 }
 `, endpoints.EuWest1RegionID, endpoints.EuWest2RegionID)
+}
+
+func testAccFindingAggregatorConfig_NoRegions() string {
+	return `
+resource "aws_securityhub_account" "test" {}
+
+resource "aws_securityhub_finding_aggregator" "test" {
+  linking_mode = "NO_REGIONS"
+
+  depends_on = [aws_securityhub_account.test]
+}
+`
 }

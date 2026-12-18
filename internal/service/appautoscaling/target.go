@@ -1,5 +1,7 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package appautoscaling
 
@@ -10,93 +12,127 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/applicationautoscaling"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/applicationautoscaling"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/applicationautoscaling/types"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tftags "github.com/hashicorp/terraform-provider-aws/internal/tags"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
-	"github.com/hashicorp/terraform-provider-aws/internal/verify"
+	inttypes "github.com/hashicorp/terraform-provider-aws/internal/types"
 	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 // @SDKResource("aws_appautoscaling_target", name="Target")
 // @Tags(identifierAttribute="arn")
-func ResourceTarget() *schema.Resource {
+// @IdentityAttribute("service_namespace")
+// @IdentityAttribute("resource_id")
+// @IdentityAttribute("scalable_dimension")
+// @ImportIDHandler("targetImportID")
+// @Testing(existsType="github.com/aws/aws-sdk-go-v2/service/applicationautoscaling/types;awstypes;awstypes.ScalableTarget")
+// @Testing(importStateIdFunc="testAccTargetImportStateIdFunc")
+// @Testing(skipEmptyTags=true)
+// @Testing(preIdentityVersion="v6.50.0")
+func resourceTarget() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceTargetCreate,
 		ReadWithoutTimeout:   resourceTargetRead,
 		UpdateWithoutTimeout: resourceTargetUpdate,
 		DeleteWithoutTimeout: resourceTargetDelete,
 
-		Importer: &schema.ResourceImporter{
-			StateContext: resourceTargetImport,
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrARN: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				names.AttrMaxCapacity: {
+					Type:     schema.TypeInt,
+					Required: true,
+				},
+				"min_capacity": {
+					Type:     schema.TypeInt,
+					Required: true,
+				},
+				names.AttrResourceID: {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+				names.AttrRoleARN: {
+					Type:     schema.TypeString,
+					Optional: true,
+					Computed: true,
+				},
+				"scalable_dimension": {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+				"service_namespace": {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+				"suspended_state": {
+					Type:     schema.TypeList,
+					MaxItems: 1,
+					Optional: true,
+					Computed: true,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							"dynamic_scaling_in_suspended": {
+								Type:     schema.TypeBool,
+								Default:  false,
+								Optional: true,
+							},
+							"dynamic_scaling_out_suspended": {
+								Type:     schema.TypeBool,
+								Default:  false,
+								Optional: true,
+							},
+							"scheduled_scaling_suspended": {
+								Type:     schema.TypeBool,
+								Default:  false,
+								Optional: true,
+							},
+						},
+					},
+				},
+				names.AttrTags:    tftags.TagsSchema(),
+				names.AttrTagsAll: tftags.TagsSchemaOptionalComputedWarnShouldBeComputedOnly(),
+			}
 		},
-
-		Schema: map[string]*schema.Schema{
-			names.AttrARN: {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"max_capacity": {
-				Type:     schema.TypeInt,
-				Required: true,
-			},
-			"min_capacity": {
-				Type:     schema.TypeInt,
-				Required: true,
-			},
-			"resource_id": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-			"role_arn": {
-				Type:     schema.TypeString,
-				Optional: true,
-				Computed: true,
-			},
-			"scalable_dimension": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-			"service_namespace": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-			names.AttrTags:    tftags.TagsSchema(),
-			names.AttrTagsAll: tftags.TagsSchemaComputed(),
-		},
-
-		CustomizeDiff: verify.SetTagsDiff,
 	}
 }
 
-func resourceTargetCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceTargetCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).AppAutoScalingConn(ctx)
+	conn := meta.(*conns.AWSClient).AppAutoScalingClient(ctx)
 
-	resourceID := d.Get("resource_id").(string)
-	input := &applicationautoscaling.RegisterScalableTargetInput{
-		MaxCapacity:       aws.Int64(int64(d.Get("max_capacity").(int))),
-		MinCapacity:       aws.Int64(int64(d.Get("min_capacity").(int))),
+	resourceID := d.Get(names.AttrResourceID).(string)
+	input := applicationautoscaling.RegisterScalableTargetInput{
+		MaxCapacity:       aws.Int32(int32(d.Get(names.AttrMaxCapacity).(int))),
+		MinCapacity:       aws.Int32(int32(d.Get("min_capacity").(int))),
 		ResourceId:        aws.String(resourceID),
-		ScalableDimension: aws.String(d.Get("scalable_dimension").(string)),
-		ServiceNamespace:  aws.String(d.Get("service_namespace").(string)),
+		ScalableDimension: awstypes.ScalableDimension(d.Get("scalable_dimension").(string)),
+		ServiceNamespace:  awstypes.ServiceNamespace(d.Get("service_namespace").(string)),
 		Tags:              getTagsIn(ctx),
 	}
 
-	if v, ok := d.GetOk("role_arn"); ok {
+	if v, ok := d.GetOk(names.AttrRoleARN); ok {
 		input.RoleARN = aws.String(v.(string))
 	}
 
-	err := registerScalableTarget(ctx, conn, input)
+	if v, ok := d.GetOk("suspended_state"); ok {
+		input.SuspendedState = expandSuspendedState(v.([]any))
+	}
+
+	err := registerScalableTarget(ctx, conn, &input)
 
 	if err != nil {
 		return sdkdiag.AppendErrorf(diags, "creating Application AutoScaling Target (%s): %s", resourceID, err)
@@ -107,18 +143,18 @@ func resourceTargetCreate(ctx context.Context, d *schema.ResourceData, meta inte
 	return append(diags, resourceTargetRead(ctx, d, meta)...)
 }
 
-func resourceTargetRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceTargetRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).AppAutoScalingConn(ctx)
+	conn := meta.(*conns.AWSClient).AppAutoScalingClient(ctx)
 
-	outputRaw, err := tfresource.RetryWhenNewResourceNotFound(ctx, 2*time.Minute,
-		func() (interface{}, error) {
-			return FindTargetByThreePartKey(ctx, conn, d.Id(), d.Get("service_namespace").(string), d.Get("scalable_dimension").(string))
+	t, err := tfresource.RetryWhenNewResourceNotFound(ctx, 2*time.Minute,
+		func(ctx context.Context) (*awstypes.ScalableTarget, error) {
+			return findTargetByThreePartKey(ctx, conn, d.Id(), d.Get("service_namespace").(string), d.Get("scalable_dimension").(string))
 		},
 		d.IsNewResource(),
 	)
 
-	if !d.IsNewResource() && tfresource.NotFound(err) {
+	if !d.IsNewResource() && retry.NotFound(err) {
 		log.Printf("[WARN] Application AutoScaling Target (%s) not found, removing from state", d.Id())
 		d.SetId("")
 		return diags
@@ -128,37 +164,35 @@ func resourceTargetRead(ctx context.Context, d *schema.ResourceData, meta interf
 		return sdkdiag.AppendErrorf(diags, "reading Application AutoScaling Target (%s): %s", d.Id(), err)
 	}
 
-	t := outputRaw.(*applicationautoscaling.ScalableTarget)
-
-	d.Set("arn", t.ScalableTargetARN)
-	d.Set("max_capacity", t.MaxCapacity)
-	d.Set("min_capacity", t.MinCapacity)
-	d.Set("resource_id", t.ResourceId)
-	d.Set("role_arn", t.RoleARN)
-	d.Set("scalable_dimension", t.ScalableDimension)
-	d.Set("service_namespace", t.ServiceNamespace)
+	if err := resourceTargetFlatten(t, d); err != nil {
+		return sdkdiag.AppendFromErr(diags, err)
+	}
 
 	return diags
 }
 
-func resourceTargetUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceTargetUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).AppAutoScalingConn(ctx)
+	conn := meta.(*conns.AWSClient).AppAutoScalingClient(ctx)
 
-	if d.HasChangesExcept("tags", "tags_all") {
-		input := &applicationautoscaling.RegisterScalableTargetInput{
-			MaxCapacity:       aws.Int64(int64(d.Get("max_capacity").(int))),
-			MinCapacity:       aws.Int64(int64(d.Get("min_capacity").(int))),
+	if d.HasChangesExcept(names.AttrTags, names.AttrTagsAll) {
+		input := applicationautoscaling.RegisterScalableTargetInput{
+			MaxCapacity:       aws.Int32(int32(d.Get(names.AttrMaxCapacity).(int))),
+			MinCapacity:       aws.Int32(int32(d.Get("min_capacity").(int))),
 			ResourceId:        aws.String(d.Id()),
-			ScalableDimension: aws.String(d.Get("scalable_dimension").(string)),
-			ServiceNamespace:  aws.String(d.Get("service_namespace").(string)),
+			ScalableDimension: awstypes.ScalableDimension(d.Get("scalable_dimension").(string)),
+			ServiceNamespace:  awstypes.ServiceNamespace(d.Get("service_namespace").(string)),
 		}
 
-		if v, ok := d.GetOk("role_arn"); ok {
+		if v, ok := d.GetOk(names.AttrRoleARN); ok {
 			input.RoleARN = aws.String(v.(string))
 		}
 
-		err := registerScalableTarget(ctx, conn, input)
+		if v, ok := d.GetOk("suspended_state"); ok {
+			input.SuspendedState = expandSuspendedState(v.([]any))
+		}
+
+		err := registerScalableTarget(ctx, conn, &input)
 
 		if err != nil {
 			return sdkdiag.AppendErrorf(diags, "updating Application AutoScaling Target (%s): %s", d.Id(), err)
@@ -168,20 +202,20 @@ func resourceTargetUpdate(ctx context.Context, d *schema.ResourceData, meta inte
 	return append(diags, resourceTargetRead(ctx, d, meta)...)
 }
 
-func resourceTargetDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceTargetDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).AppAutoScalingConn(ctx)
+	conn := meta.(*conns.AWSClient).AppAutoScalingClient(ctx)
 
-	input := &applicationautoscaling.DeregisterScalableTargetInput{
+	input := applicationautoscaling.DeregisterScalableTargetInput{
 		ResourceId:        aws.String(d.Id()),
-		ScalableDimension: aws.String(d.Get("scalable_dimension").(string)),
-		ServiceNamespace:  aws.String(d.Get("service_namespace").(string)),
+		ScalableDimension: awstypes.ScalableDimension(d.Get("scalable_dimension").(string)),
+		ServiceNamespace:  awstypes.ServiceNamespace(d.Get("service_namespace").(string)),
 	}
 
 	log.Printf("[INFO] Deleting Application AutoScaling Target: %s", d.Id())
-	_, err := conn.DeregisterScalableTargetWithContext(ctx, input)
+	_, err := conn.DeregisterScalableTarget(ctx, &input)
 
-	if tfawserr.ErrCodeEquals(err, applicationautoscaling.ErrCodeObjectNotFoundException) {
+	if errs.IsA[*awstypes.ObjectNotFoundException](err) {
 		return diags
 	}
 
@@ -189,8 +223,8 @@ func resourceTargetDelete(ctx context.Context, d *schema.ResourceData, meta inte
 		return sdkdiag.AppendErrorf(diags, "deleting Application AutoScaling Target (%s): %s", d.Id(), err)
 	}
 
-	_, err = tfresource.RetryUntilNotFound(ctx, 5*time.Minute, func() (interface{}, error) {
-		return FindTargetByThreePartKey(ctx, conn, d.Id(), d.Get("service_namespace").(string), d.Get("scalable_dimension").(string))
+	_, err = tfresource.RetryUntilNotFound(ctx, 5*time.Minute, func(ctx context.Context) (any, error) {
+		return findTargetByThreePartKey(ctx, conn, d.Id(), d.Get("service_namespace").(string), d.Get("scalable_dimension").(string))
 	})
 
 	if err != nil {
@@ -200,85 +234,108 @@ func resourceTargetDelete(ctx context.Context, d *schema.ResourceData, meta inte
 	return diags
 }
 
-func FindTargetByThreePartKey(ctx context.Context, conn *applicationautoscaling.ApplicationAutoScaling, resourceID, namespace, dimension string) (*applicationautoscaling.ScalableTarget, error) {
-	input := &applicationautoscaling.DescribeScalableTargetsInput{
-		ResourceIds:       aws.StringSlice([]string{resourceID}),
-		ScalableDimension: aws.String(dimension),
-		ServiceNamespace:  aws.String(namespace),
+func findTargetByThreePartKey(ctx context.Context, conn *applicationautoscaling.Client, resourceID, namespace, dimension string) (*awstypes.ScalableTarget, error) {
+	input := applicationautoscaling.DescribeScalableTargetsInput{
+		ResourceIds:       []string{resourceID},
+		ScalableDimension: awstypes.ScalableDimension(dimension),
+		ServiceNamespace:  awstypes.ServiceNamespace(namespace),
 	}
-	var output []*applicationautoscaling.ScalableTarget
+	var output []awstypes.ScalableTarget
 
-	err := conn.DescribeScalableTargetsPagesWithContext(ctx, input, func(page *applicationautoscaling.DescribeScalableTargetsOutput, lastPage bool) bool {
-		if page == nil {
-			return !lastPage
+	pages := applicationautoscaling.NewDescribeScalableTargetsPaginator(conn, &input)
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+
+		if err != nil {
+			return nil, err
 		}
 
-		for _, v := range page.ScalableTargets {
-			if v != nil {
-				output = append(output, v)
-			}
-		}
+		output = append(output, page.ScalableTargets...)
+	}
 
-		return !lastPage
-	})
+	target, err := tfresource.AssertSingleValueResult(output)
 
 	if err != nil {
 		return nil, err
 	}
 
-	if len(output) == 0 || output[0] == nil {
-		return nil, tfresource.NewEmptyResultError(input)
-	}
-
-	if count := len(output); count > 1 {
-		return nil, tfresource.NewTooManyResultsError(count, input)
-	}
-
-	target := output[0]
-
-	if aws.StringValue(target.ResourceId) != resourceID || aws.StringValue(target.ScalableDimension) != dimension || aws.StringValue(target.ServiceNamespace) != namespace {
-		return nil, &retry.NotFoundError{
-			LastRequest: input,
-		}
+	if aws.ToString(target.ResourceId) != resourceID || string(target.ScalableDimension) != dimension || string(target.ServiceNamespace) != namespace {
+		return nil, &retry.NotFoundError{}
 	}
 
 	return target, nil
 }
 
-func resourceTargetImport(ctx context.Context, d *schema.ResourceData, meta interface{}) ([]*schema.ResourceData, error) {
-	idParts := strings.Split(d.Id(), "/")
+func resourceTargetFlatten(target *awstypes.ScalableTarget, d *schema.ResourceData) error {
+	d.Set(names.AttrARN, target.ScalableTargetARN)
+	d.Set(names.AttrMaxCapacity, target.MaxCapacity)
+	d.Set("min_capacity", target.MinCapacity)
+	d.Set(names.AttrResourceID, target.ResourceId)
+	d.Set(names.AttrRoleARN, target.RoleARN)
+	d.Set("scalable_dimension", target.ScalableDimension)
+	d.Set("service_namespace", target.ServiceNamespace)
+	if err := d.Set("suspended_state", flattenSuspendedState(target.SuspendedState)); err != nil {
+		return fmt.Errorf("setting suspended_state: %w", err)
+	}
+
+	return nil
+}
+
+func targetParseImportID(id string) ([]string, error) {
+	const (
+		importIDSeparator = "/"
+	)
+	idParts := strings.Split(id, importIDSeparator)
 
 	if len(idParts) < 3 {
-		return nil, fmt.Errorf("unexpected format (%q), expected <service-namespace>/<resource-id>/<scalable-dimension>", d.Id())
+		return nil, fmt.Errorf("unexpected format for ID (%[1]s), expected <service-namespace>%[2]s<resource-id>%[2]s<scalable-dimension>", id, importIDSeparator)
 	}
 
 	serviceNamespace := idParts[0]
-	resourceId := strings.Join(idParts[1:len(idParts)-1], "/")
+	resourceID := strings.Join(idParts[1:len(idParts)-1], importIDSeparator)
 	scalableDimension := idParts[len(idParts)-1]
 
-	if serviceNamespace == "" || resourceId == "" || scalableDimension == "" {
-		return nil, fmt.Errorf("unexpected format (%q), expected <service-namespace>/<resource-id>/<scalable-dimension>", d.Id())
+	if serviceNamespace == "" || resourceID == "" || scalableDimension == "" {
+		return nil, fmt.Errorf("unexpected format for ID (%[1]s), expected <service-namespace>%[2]s<resource-id>%[2]s<scalable-dimension>", id, importIDSeparator)
 	}
 
-	d.Set("service_namespace", serviceNamespace)
-	d.Set("resource_id", resourceId)
-	d.Set("scalable_dimension", scalableDimension)
-	d.SetId(resourceId)
-
-	return []*schema.ResourceData{d}, nil
+	return []string{serviceNamespace, resourceID, scalableDimension}, nil
 }
 
-func registerScalableTarget(ctx context.Context, conn *applicationautoscaling.ApplicationAutoScaling, input *applicationautoscaling.RegisterScalableTargetInput) error {
+var _ inttypes.SDKv2ImportID = targetImportID{}
+
+type targetImportID struct{}
+
+func (targetImportID) Parse(id string) (string, map[string]any, error) {
+	parts, err := targetParseImportID(id)
+	if err != nil {
+		return "", nil, err
+	}
+
+	result := map[string]any{
+		"service_namespace":  parts[0],
+		names.AttrResourceID: parts[1],
+		"scalable_dimension": parts[2],
+	}
+
+	return parts[1], result, nil
+}
+
+func (targetImportID) Create(d *schema.ResourceData) string {
+	return d.Get(names.AttrResourceID).(string)
+}
+
+func registerScalableTarget(ctx context.Context, conn *applicationautoscaling.Client, input *applicationautoscaling.RegisterScalableTargetInput) error {
 	_, err := tfresource.RetryWhen(ctx, propagationTimeout,
-		func() (interface{}, error) {
-			return conn.RegisterScalableTargetWithContext(ctx, input)
+		func(ctx context.Context) (any, error) {
+			return conn.RegisterScalableTarget(ctx, input)
 		},
 		func(err error) (bool, error) {
-			if tfawserr.ErrMessageContains(err, applicationautoscaling.ErrCodeValidationException, "Unable to assume IAM role") {
+			if errs.IsAErrorMessageContains[*awstypes.ValidationException](err, "Unable to assume IAM role") {
 				return true, err
 			}
 
-			if tfawserr.ErrMessageContains(err, applicationautoscaling.ErrCodeValidationException, "ECS service doesn't exist") {
+			if errs.IsAErrorMessageContains[*awstypes.ValidationException](err, "ECS service doesn't exist") {
 				return true, err
 			}
 
@@ -287,4 +344,45 @@ func registerScalableTarget(ctx context.Context, conn *applicationautoscaling.Ap
 	)
 
 	return err
+}
+
+func expandSuspendedState(tfList []any) *awstypes.SuspendedState {
+	if len(tfList) == 0 || tfList[0] == nil {
+		return nil
+	}
+
+	apiObject := &awstypes.SuspendedState{}
+	tfMap := tfList[0].(map[string]any)
+
+	if v, ok := tfMap["dynamic_scaling_in_suspended"]; ok {
+		apiObject.DynamicScalingInSuspended = aws.Bool(v.(bool))
+	}
+	if v, ok := tfMap["dynamic_scaling_out_suspended"]; ok {
+		apiObject.DynamicScalingOutSuspended = aws.Bool(v.(bool))
+	}
+	if v, ok := tfMap["scheduled_scaling_suspended"]; ok {
+		apiObject.ScheduledScalingSuspended = aws.Bool(v.(bool))
+	}
+
+	return apiObject
+}
+
+func flattenSuspendedState(apiObject *awstypes.SuspendedState) []any {
+	if apiObject == nil {
+		return []any{}
+	}
+
+	tfMap := make(map[string]any)
+
+	if v := apiObject.DynamicScalingInSuspended; v != nil {
+		tfMap["dynamic_scaling_in_suspended"] = aws.ToBool(v)
+	}
+	if v := apiObject.DynamicScalingOutSuspended; v != nil {
+		tfMap["dynamic_scaling_out_suspended"] = aws.ToBool(v)
+	}
+	if v := apiObject.ScheduledScalingSuspended; v != nil {
+		tfMap["scheduled_scaling_suspended"] = aws.ToBool(v)
+	}
+
+	return []any{tfMap}
 }

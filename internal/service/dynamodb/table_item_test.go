@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package dynamodb_test
@@ -9,22 +9,23 @@ import (
 	"testing"
 
 	"github.com/YakDriver/regexache"
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/dynamodb"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tfdynamodb "github.com/hashicorp/terraform-provider-aws/internal/service/dynamodb"
-	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccDynamoDBTableItem_basic(t *testing.T) {
 	ctx := acctest.Context(t)
-	var conf dynamodb.GetItemOutput
+	var conf map[string]awstypes.AttributeValue
 
-	tableName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	tableName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	hashKey := "hashKey"
 	itemContent := `{
 	"hashKey": {"S": "something"},
@@ -34,19 +35,19 @@ func TestAccDynamoDBTableItem_basic(t *testing.T) {
 	"four": {"N": "44444"}
 }`
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, dynamodb.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.DynamoDBServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTableItemDestroy(ctx),
+		CheckDestroy:             testAccCheckTableItemDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTableItemConfig_basic(tableName, hashKey, itemContent),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTableItemExists(ctx, "aws_dynamodb_table_item.test", &conf),
-					testAccCheckTableItemCount(ctx, tableName, 1),
+					testAccCheckTableItemExists(ctx, t, "aws_dynamodb_table_item.test", &conf),
+					testAccCheckTableItemCount(ctx, t, tableName, 1),
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", "hash_key", hashKey),
-					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", "table_name", tableName),
+					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", names.AttrTableName, tableName),
 					acctest.CheckResourceAttrEquivalentJSON("aws_dynamodb_table_item.test", "item", itemContent),
 				),
 			},
@@ -56,9 +57,9 @@ func TestAccDynamoDBTableItem_basic(t *testing.T) {
 
 func TestAccDynamoDBTableItem_rangeKey(t *testing.T) {
 	ctx := acctest.Context(t)
-	var conf dynamodb.GetItemOutput
+	var conf map[string]awstypes.AttributeValue
 
-	tableName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	tableName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	hashKey := "hashKey"
 	rangeKey := "rangeKey"
 	itemContent := `{
@@ -70,20 +71,20 @@ func TestAccDynamoDBTableItem_rangeKey(t *testing.T) {
 	"four": {"N": "44444"}
 }`
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, dynamodb.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.DynamoDBServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTableItemDestroy(ctx),
+		CheckDestroy:             testAccCheckTableItemDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTableItemConfig_rangeKey(tableName, hashKey, rangeKey, itemContent),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTableItemExists(ctx, "aws_dynamodb_table_item.test", &conf),
-					testAccCheckTableItemCount(ctx, tableName, 1),
+					testAccCheckTableItemExists(ctx, t, "aws_dynamodb_table_item.test", &conf),
+					testAccCheckTableItemCount(ctx, t, tableName, 1),
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", "hash_key", hashKey),
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", "range_key", rangeKey),
-					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", "table_name", tableName),
+					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", names.AttrTableName, tableName),
 					acctest.CheckResourceAttrEquivalentJSON("aws_dynamodb_table_item.test", "item", itemContent),
 				),
 			},
@@ -93,10 +94,10 @@ func TestAccDynamoDBTableItem_rangeKey(t *testing.T) {
 
 func TestAccDynamoDBTableItem_withMultipleItems(t *testing.T) {
 	ctx := acctest.Context(t)
-	var conf1 dynamodb.GetItemOutput
-	var conf2 dynamodb.GetItemOutput
+	var conf1 map[string]awstypes.AttributeValue
+	var conf2 map[string]awstypes.AttributeValue
 
-	tableName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	tableName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	hashKey := "hashKey"
 	rangeKey := "rangeKey"
 	firstItem := `{
@@ -115,27 +116,27 @@ func TestAccDynamoDBTableItem_withMultipleItems(t *testing.T) {
 	"four": {"S": "four"}
 }`
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, dynamodb.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.DynamoDBServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTableItemDestroy(ctx),
+		CheckDestroy:             testAccCheckTableItemDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTableItemConfig_multiple(tableName, hashKey, rangeKey, firstItem, secondItem),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTableItemExists(ctx, "aws_dynamodb_table_item.test1", &conf1),
-					testAccCheckTableItemExists(ctx, "aws_dynamodb_table_item.test2", &conf2),
-					testAccCheckTableItemCount(ctx, tableName, 2),
+					testAccCheckTableItemExists(ctx, t, "aws_dynamodb_table_item.test1", &conf1),
+					testAccCheckTableItemExists(ctx, t, "aws_dynamodb_table_item.test2", &conf2),
+					testAccCheckTableItemCount(ctx, t, tableName, 2),
 
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test1", "hash_key", hashKey),
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test1", "range_key", rangeKey),
-					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test1", "table_name", tableName),
+					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test1", names.AttrTableName, tableName),
 					acctest.CheckResourceAttrEquivalentJSON("aws_dynamodb_table_item.test1", "item", firstItem),
 
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test2", "hash_key", hashKey),
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test2", "range_key", rangeKey),
-					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test2", "table_name", tableName),
+					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test2", names.AttrTableName, tableName),
 					acctest.CheckResourceAttrEquivalentJSON("aws_dynamodb_table_item.test2", "item", secondItem),
 				),
 			},
@@ -145,7 +146,7 @@ func TestAccDynamoDBTableItem_withMultipleItems(t *testing.T) {
 
 func TestAccDynamoDBTableItem_withDuplicateItemsSameRangeKey(t *testing.T) {
 	ctx := acctest.Context(t)
-	tableName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	tableName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	hashKey := "hashKey"
 	rangeKey := "rangeKey"
 	firstItem := `{
@@ -156,11 +157,11 @@ func TestAccDynamoDBTableItem_withDuplicateItemsSameRangeKey(t *testing.T) {
 	"three": {"N": "33333"}
 }`
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, dynamodb.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.DynamoDBServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTableItemDestroy(ctx),
+		CheckDestroy:             testAccCheckTableItemDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccTableItemConfig_multiple(tableName, hashKey, rangeKey, firstItem, firstItem),
@@ -172,10 +173,10 @@ func TestAccDynamoDBTableItem_withDuplicateItemsSameRangeKey(t *testing.T) {
 
 func TestAccDynamoDBTableItem_withDuplicateItemsDifferentRangeKey(t *testing.T) {
 	ctx := acctest.Context(t)
-	var conf1 dynamodb.GetItemOutput
-	var conf2 dynamodb.GetItemOutput
+	var conf1 map[string]awstypes.AttributeValue
+	var conf2 map[string]awstypes.AttributeValue
 
-	tableName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	tableName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	hashKey := "hashKey"
 	rangeKey := "rangeKey"
 	firstItem := `{
@@ -193,27 +194,27 @@ func TestAccDynamoDBTableItem_withDuplicateItemsDifferentRangeKey(t *testing.T) 
 	"three": {"N": "33333"}
 }`
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, dynamodb.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.DynamoDBServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTableItemDestroy(ctx),
+		CheckDestroy:             testAccCheckTableItemDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTableItemConfig_multiple(tableName, hashKey, rangeKey, firstItem, secondItem),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTableItemExists(ctx, "aws_dynamodb_table_item.test1", &conf1),
-					testAccCheckTableItemExists(ctx, "aws_dynamodb_table_item.test2", &conf2),
-					testAccCheckTableItemCount(ctx, tableName, 2),
+					testAccCheckTableItemExists(ctx, t, "aws_dynamodb_table_item.test1", &conf1),
+					testAccCheckTableItemExists(ctx, t, "aws_dynamodb_table_item.test2", &conf2),
+					testAccCheckTableItemCount(ctx, t, tableName, 2),
 
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test1", "hash_key", hashKey),
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test1", "range_key", rangeKey),
-					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test1", "table_name", tableName),
+					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test1", names.AttrTableName, tableName),
 					acctest.CheckResourceAttrEquivalentJSON("aws_dynamodb_table_item.test1", "item", firstItem),
 
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test2", "hash_key", hashKey),
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test2", "range_key", rangeKey),
-					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test2", "table_name", tableName),
+					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test2", names.AttrTableName, tableName),
 					acctest.CheckResourceAttrEquivalentJSON("aws_dynamodb_table_item.test2", "item", secondItem),
 				),
 			},
@@ -223,9 +224,9 @@ func TestAccDynamoDBTableItem_withDuplicateItemsDifferentRangeKey(t *testing.T) 
 
 func TestAccDynamoDBTableItem_wonkyItems(t *testing.T) {
 	ctx := acctest.Context(t)
-	var conf1 dynamodb.GetItemOutput
+	var conf1 map[string]awstypes.AttributeValue
 
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
 	hashKey := "hash.Key"
 	rangeKey := "range-Key"
@@ -237,21 +238,21 @@ func TestAccDynamoDBTableItem_wonkyItems(t *testing.T) {
 	"three3": {"N": "33333"}
 }`
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, dynamodb.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.DynamoDBServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTableItemDestroy(ctx),
+		CheckDestroy:             testAccCheckTableItemDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTableItemConfig_wonky(rName, hashKey, rangeKey, item),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTableItemExists(ctx, "aws_dynamodb_table_item.test1", &conf1),
-					testAccCheckTableItemCount(ctx, rName, 1),
+					testAccCheckTableItemExists(ctx, t, "aws_dynamodb_table_item.test1", &conf1),
+					testAccCheckTableItemCount(ctx, t, rName, 1),
 
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test1", "hash_key", hashKey),
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test1", "range_key", rangeKey),
-					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test1", "table_name", rName),
+					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test1", names.AttrTableName, rName),
 					acctest.CheckResourceAttrEquivalentJSON("aws_dynamodb_table_item.test1", "item", item),
 				),
 			},
@@ -261,9 +262,9 @@ func TestAccDynamoDBTableItem_wonkyItems(t *testing.T) {
 
 func TestAccDynamoDBTableItem_update(t *testing.T) {
 	ctx := acctest.Context(t)
-	var conf dynamodb.GetItemOutput
+	var conf map[string]awstypes.AttributeValue
 
-	tableName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	tableName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	hashKey := "hashKey"
 
 	itemBefore := `{
@@ -280,29 +281,29 @@ func TestAccDynamoDBTableItem_update(t *testing.T) {
 	"new": {"S": "shiny new one"}
 }`
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, dynamodb.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.DynamoDBServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTableItemDestroy(ctx),
+		CheckDestroy:             testAccCheckTableItemDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTableItemConfig_basic(tableName, hashKey, itemBefore),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTableItemExists(ctx, "aws_dynamodb_table_item.test", &conf),
-					testAccCheckTableItemCount(ctx, tableName, 1),
+					testAccCheckTableItemExists(ctx, t, "aws_dynamodb_table_item.test", &conf),
+					testAccCheckTableItemCount(ctx, t, tableName, 1),
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", "hash_key", hashKey),
-					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", "table_name", tableName),
+					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", names.AttrTableName, tableName),
 					acctest.CheckResourceAttrEquivalentJSON("aws_dynamodb_table_item.test", "item", itemBefore),
 				),
 			},
 			{
 				Config: testAccTableItemConfig_basic(tableName, hashKey, itemAfter),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTableItemExists(ctx, "aws_dynamodb_table_item.test", &conf),
-					testAccCheckTableItemCount(ctx, tableName, 1),
+					testAccCheckTableItemExists(ctx, t, "aws_dynamodb_table_item.test", &conf),
+					testAccCheckTableItemCount(ctx, t, tableName, 1),
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", "hash_key", hashKey),
-					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", "table_name", tableName),
+					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", names.AttrTableName, tableName),
 					acctest.CheckResourceAttrEquivalentJSON("aws_dynamodb_table_item.test", "item", itemAfter),
 				),
 			},
@@ -312,9 +313,9 @@ func TestAccDynamoDBTableItem_update(t *testing.T) {
 
 func TestAccDynamoDBTableItem_updateWithRangeKey(t *testing.T) {
 	ctx := acctest.Context(t)
-	var conf dynamodb.GetItemOutput
+	var conf map[string]awstypes.AttributeValue
 
-	tableName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	tableName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	hashKey := "hashKey"
 	rangeKey := "rangeKey"
 
@@ -329,31 +330,31 @@ func TestAccDynamoDBTableItem_updateWithRangeKey(t *testing.T) {
 	"value": {"S": "valueAfter"}
 }`
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, dynamodb.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.DynamoDBServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTableItemDestroy(ctx),
+		CheckDestroy:             testAccCheckTableItemDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTableItemConfig_rangeKey(tableName, hashKey, rangeKey, itemBefore),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTableItemExists(ctx, "aws_dynamodb_table_item.test", &conf),
-					testAccCheckTableItemCount(ctx, tableName, 1),
+					testAccCheckTableItemExists(ctx, t, "aws_dynamodb_table_item.test", &conf),
+					testAccCheckTableItemCount(ctx, t, tableName, 1),
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", "hash_key", hashKey),
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", "range_key", rangeKey),
-					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", "table_name", tableName),
+					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", names.AttrTableName, tableName),
 					acctest.CheckResourceAttrEquivalentJSON("aws_dynamodb_table_item.test", "item", itemBefore),
 				),
 			},
 			{
 				Config: testAccTableItemConfig_rangeKey(tableName, hashKey, rangeKey, itemAfter),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTableItemExists(ctx, "aws_dynamodb_table_item.test", &conf),
-					testAccCheckTableItemCount(ctx, tableName, 1),
+					testAccCheckTableItemExists(ctx, t, "aws_dynamodb_table_item.test", &conf),
+					testAccCheckTableItemCount(ctx, t, tableName, 1),
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", "hash_key", hashKey),
 					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", "range_key", rangeKey),
-					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", "table_name", tableName),
+					resource.TestCheckResourceAttr("aws_dynamodb_table_item.test", names.AttrTableName, tableName),
 					acctest.CheckResourceAttrEquivalentJSON("aws_dynamodb_table_item.test", "item", itemAfter),
 				),
 			},
@@ -363,8 +364,8 @@ func TestAccDynamoDBTableItem_updateWithRangeKey(t *testing.T) {
 
 func TestAccDynamoDBTableItem_disappears(t *testing.T) {
 	ctx := acctest.Context(t)
-	var conf dynamodb.GetItemOutput
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	var conf map[string]awstypes.AttributeValue
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_dynamodb_table_item.test"
 
 	hashKey := "hashKey"
@@ -376,19 +377,27 @@ func TestAccDynamoDBTableItem_disappears(t *testing.T) {
 	"four": {"N": "44444"}
 }`
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, dynamodb.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.DynamoDBServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTableItemDestroy(ctx),
+		CheckDestroy:             testAccCheckTableItemDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccTableItemConfig_basic(rName, hashKey, itemContent),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckTableItemExists(ctx, resourceName, &conf),
-					acctest.CheckResourceDisappears(ctx, acctest.Provider, tfdynamodb.ResourceTableItem(), resourceName),
+					testAccCheckTableItemExists(ctx, t, resourceName, &conf),
+					acctest.CheckSDKResourceDisappears(ctx, t, tfdynamodb.ResourceTableItem(), resourceName),
 				),
 				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
 			},
 		},
 	})
@@ -396,11 +405,11 @@ func TestAccDynamoDBTableItem_disappears(t *testing.T) {
 
 func TestAccDynamoDBTableItem_mapOutOfBandUpdate(t *testing.T) {
 	ctx := acctest.Context(t)
-	var conf dynamodb.GetItemOutput
+	var conf map[string]awstypes.AttributeValue
 
-	tableName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	tableName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	hashKey := "key"
+	hashKey := names.AttrKey
 	tmpl := `{
 	"key": {"S": "something"},
 	"value": {
@@ -421,78 +430,79 @@ func TestAccDynamoDBTableItem_mapOutOfBandUpdate(t *testing.T) {
 	oldItem := fmt.Sprintf(tmpl, oldValue)
 	newItem := fmt.Sprintf(tmpl, newValue)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, dynamodb.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.DynamoDBServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckTableItemDestroy(ctx),
+		CheckDestroy:             testAccCheckTableItemDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccTableItemConfig_map(tableName, hashKey, oldItem),
+				Config: testAccTableItemConfig_map(tableName, names.AttrKey, oldItem),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckTableItemExists(ctx, "aws_dynamodb_table_item.test", &conf),
-					testAccCheckTableItemCount(ctx, tableName, 1),
+					testAccCheckTableItemExists(ctx, t, "aws_dynamodb_table_item.test", &conf),
+					testAccCheckTableItemCount(ctx, t, tableName, 1),
 					acctest.CheckResourceAttrEquivalentJSON("aws_dynamodb_table_item.test", "item", oldItem),
 					acctest.CheckResourceAttrJMES("aws_dynamodb_table_item.test", "item", "value.M.valid_after.N", oldValue),
 				),
 			},
 			{
 				PreConfig: func() {
-					conn := acctest.Provider.Meta().(*conns.AWSClient).DynamoDBConn(ctx)
+					conn := acctest.ProviderMeta(ctx, t).DynamoDBClient(ctx)
 
 					attributes, err := tfdynamodb.ExpandTableItemAttributes(newItem)
 					if err != nil {
 						t.Fatalf("making out-of-band change: %s", err)
 					}
 
-					updates := map[string]*dynamodb.AttributeValueUpdate{}
+					updates := map[string]awstypes.AttributeValueUpdate{}
 					for key, value := range attributes {
 						if key == hashKey {
 							continue
 						}
-						updates[key] = &dynamodb.AttributeValueUpdate{
-							Action: aws.String(dynamodb.AttributeActionPut),
+						updates[key] = awstypes.AttributeValueUpdate{
+							Action: awstypes.AttributeActionPut,
 							Value:  value,
 						}
 					}
 
-					newQueryKey := tfdynamodb.BuildTableItemQueryKey(attributes, hashKey, "")
-					_, err = conn.UpdateItemWithContext(ctx, &dynamodb.UpdateItemInput{
+					newQueryKey := tfdynamodb.ExpandTableItemQueryKey(attributes, hashKey, "")
+					input := dynamodb.UpdateItemInput{
 						AttributeUpdates: updates,
 						TableName:        aws.String(tableName),
 						Key:              newQueryKey,
-					})
+					}
+					_, err = conn.UpdateItem(ctx, &input)
+
 					if err != nil {
 						t.Fatalf("making out-of-band change: %s", err)
 					}
 				},
-				Config:   testAccTableItemConfig_map(tableName, hashKey, newItem),
-				PlanOnly: true,
+				RefreshState:       true,
+				ExpectNonEmptyPlan: true,
 			},
 		},
 	})
 }
 
-func testAccCheckTableItemDestroy(ctx context.Context) resource.TestCheckFunc {
+func testAccCheckTableItemDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		conn := acctest.Provider.Meta().(*conns.AWSClient).DynamoDBConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).DynamoDBClient(ctx)
 
 		for _, rs := range s.RootModule().Resources {
 			if rs.Type != "aws_dynamodb_table_item" {
 				continue
 			}
 
-			attrs := rs.Primary.Attributes
-			attributes, err := tfdynamodb.ExpandTableItemAttributes(attrs["item"])
+			attributes, err := tfdynamodb.ExpandTableItemAttributes(rs.Primary.Attributes["item"])
 			if err != nil {
 				return err
 			}
 
-			key := tfdynamodb.BuildTableItemQueryKey(attributes, attrs["hash_key"], attrs["range_key"])
+			key := tfdynamodb.ExpandTableItemQueryKey(attributes, rs.Primary.Attributes["hash_key"], rs.Primary.Attributes["range_key"])
 
-			_, err = tfdynamodb.FindTableItem(ctx, conn, attrs["table_name"], key)
+			_, err = tfdynamodb.FindTableItemByTwoPartKey(ctx, conn, rs.Primary.Attributes[names.AttrTableName], key)
 
-			if tfresource.NotFound(err) {
+			if retry.NotFound(err) {
 				continue
 			}
 
@@ -500,61 +510,61 @@ func testAccCheckTableItemDestroy(ctx context.Context) resource.TestCheckFunc {
 				return err
 			}
 
-			return fmt.Errorf("DynamoDB table item %s still exists.", rs.Primary.ID)
+			return fmt.Errorf("DynamoDB Table Item %s still exists.", rs.Primary.ID)
 		}
 
 		return nil
 	}
 }
 
-func testAccCheckTableItemExists(ctx context.Context, n string, item *dynamodb.GetItemOutput) resource.TestCheckFunc {
+func testAccCheckTableItemExists(ctx context.Context, t *testing.T, n string, v *map[string]awstypes.AttributeValue) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		rs, ok := s.RootModule().Resources[n]
 		if !ok {
 			return fmt.Errorf("Not found: %s", n)
 		}
 
-		if rs.Primary.ID == "" {
-			return fmt.Errorf("No DynamoDB table item ID specified!")
-		}
+		conn := acctest.ProviderMeta(ctx, t).DynamoDBClient(ctx)
 
-		conn := acctest.Provider.Meta().(*conns.AWSClient).DynamoDBConn(ctx)
-
-		attrs := rs.Primary.Attributes
-		attributes, err := tfdynamodb.ExpandTableItemAttributes(attrs["item"])
+		attributes, err := tfdynamodb.ExpandTableItemAttributes(rs.Primary.Attributes["item"])
 		if err != nil {
 			return err
 		}
 
-		key := tfdynamodb.BuildTableItemQueryKey(attributes, attrs["hash_key"], attrs["range_key"])
+		key := tfdynamodb.ExpandTableItemQueryKey(attributes, rs.Primary.Attributes["hash_key"], rs.Primary.Attributes["range_key"])
 
-		result, err := tfdynamodb.FindTableItem(ctx, conn, attrs["table_name"], key)
+		output, err := tfdynamodb.FindTableItemByTwoPartKey(ctx, conn, rs.Primary.Attributes[names.AttrTableName], key)
 
 		if err != nil {
 			return err
 		}
 
-		*item = *result
+		*v = output
 
 		return nil
 	}
 }
 
-func testAccCheckTableItemCount(ctx context.Context, tableName string, count int64) resource.TestCheckFunc {
+func testAccCheckTableItemCount(ctx context.Context, t *testing.T, tableName string, count int64) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		conn := acctest.Provider.Meta().(*conns.AWSClient).DynamoDBConn(ctx)
-		out, err := conn.ScanWithContext(ctx, &dynamodb.ScanInput{
+		conn := acctest.ProviderMeta(ctx, t).DynamoDBClient(ctx)
+
+		input := dynamodb.ScanInput{
 			ConsistentRead: aws.Bool(true),
+			Select:         awstypes.SelectCount,
 			TableName:      aws.String(tableName),
-			Select:         aws.String(dynamodb.SelectCount),
-		})
+		}
+		output, err := conn.Scan(ctx, &input)
+
 		if err != nil {
 			return err
 		}
-		expectedCount := count
-		if *out.Count != expectedCount {
-			return fmt.Errorf("Expected %d items, got %d", expectedCount, *out.Count)
+
+		expectedCount := int32(count)
+		if output.Count != expectedCount {
+			return fmt.Errorf("Expected %d items, got %d", expectedCount, output.Count)
 		}
+
 		return nil
 	}
 }

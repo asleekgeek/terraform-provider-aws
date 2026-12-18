@@ -1,5 +1,7 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package ec2
 
@@ -9,17 +11,17 @@ import (
 	"log"
 	"time"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/aws/arn"
-	"github.com/aws/aws-sdk-go/service/ec2"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/hashicorp/aws-sdk-go-base/v2/tfawserr"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/customdiff"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/id"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/create"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tftags "github.com/hashicorp/terraform-provider-aws/internal/tags"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
 	"github.com/hashicorp/terraform-provider-aws/internal/verify"
@@ -28,121 +30,133 @@ import (
 
 // @SDKResource("aws_ebs_volume", name="EBS Volume")
 // @Tags(identifierAttribute="id")
-func ResourceEBSVolume() *schema.Resource {
+// @IdentityAttribute("id")
+// @Testing(tagsTest=false)
+// @Testing(existsType="github.com/aws/aws-sdk-go-v2/service/ec2/types;awstypes;awstypes.Volume")
+// @Testing(preIdentityVersion="v6.41.0")
+// @Testing(importIgnore="final_snapshot")
+// @Testing(plannableImportAction="NoOp")
+// @Testing(name="Volume")
+// @Testing(generator=false)
+func resourceEBSVolume() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceEBSVolumeCreate,
 		ReadWithoutTimeout:   resourceEBSVolumeRead,
 		UpdateWithoutTimeout: resourceEBSVolumeUpdate,
 		DeleteWithoutTimeout: resourceEBSVolumeDelete,
 
-		Importer: &schema.ResourceImporter{
-			StateContext: schema.ImportStatePassthroughContext,
-		},
-
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(5 * time.Minute),
 			Update: schema.DefaultTimeout(5 * time.Minute),
-			Delete: schema.DefaultTimeout(5 * time.Minute),
+			Delete: schema.DefaultTimeout(10 * time.Minute),
 		},
 
-		CustomizeDiff: customdiff.Sequence(
-			resourceEBSVolumeCustomizeDiff,
-			verify.SetTagsDiff,
-		),
+		CustomizeDiff: resourceEBSVolumeCustomizeDiff,
 
-		Schema: map[string]*schema.Schema{
-			"arn": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"availability_zone": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-			"encrypted": {
-				Type:     schema.TypeBool,
-				Optional: true,
-				Computed: true,
-				ForceNew: true,
-			},
-			"final_snapshot": {
-				Type:     schema.TypeBool,
-				Optional: true,
-				Default:  false,
-			},
-			"iops": {
-				Type:     schema.TypeInt,
-				Optional: true,
-				Computed: true,
-			},
-			"kms_key_id": {
-				Type:         schema.TypeString,
-				Optional:     true,
-				Computed:     true,
-				ForceNew:     true,
-				ValidateFunc: verify.ValidARN,
-			},
-			"multi_attach_enabled": {
-				Type:     schema.TypeBool,
-				Optional: true,
-				ForceNew: true,
-			},
-			"outpost_arn": {
-				Type:         schema.TypeString,
-				Optional:     true,
-				ForceNew:     true,
-				ValidateFunc: verify.ValidARN,
-			},
-			"size": {
-				Type:         schema.TypeInt,
-				Optional:     true,
-				Computed:     true,
-				AtLeastOneOf: []string{"size", "snapshot_id"},
-			},
-			"snapshot_id": {
-				Type:         schema.TypeString,
-				Optional:     true,
-				Computed:     true,
-				ForceNew:     true,
-				AtLeastOneOf: []string{"size", "snapshot_id"},
-			},
-			names.AttrTags:    tftags.TagsSchema(),
-			names.AttrTagsAll: tftags.TagsSchemaComputed(),
-			"throughput": {
-				Type:         schema.TypeInt,
-				Optional:     true,
-				Computed:     true,
-				ValidateFunc: validation.IntBetween(125, 1000),
-			},
-			"type": {
-				Type:     schema.TypeString,
-				Optional: true,
-				Computed: true,
-			},
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrARN: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				names.AttrAvailabilityZone: {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+				names.AttrCreateTime: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				names.AttrEncrypted: {
+					Type:     schema.TypeBool,
+					Optional: true,
+					Computed: true,
+					ForceNew: true,
+				},
+				"final_snapshot": {
+					Type:     schema.TypeBool,
+					Optional: true,
+					Default:  false,
+				},
+				names.AttrIOPS: {
+					Type:     schema.TypeInt,
+					Optional: true,
+					Computed: true,
+				},
+				names.AttrKMSKeyID: {
+					Type:         schema.TypeString,
+					Optional:     true,
+					Computed:     true,
+					ForceNew:     true,
+					ValidateFunc: verify.ValidARN,
+				},
+				"multi_attach_enabled": {
+					Type:     schema.TypeBool,
+					Optional: true,
+					ForceNew: true,
+				},
+				names.AttrOutpostARN: {
+					Type:         schema.TypeString,
+					Optional:     true,
+					ForceNew:     true,
+					ValidateFunc: verify.ValidARN,
+				},
+				names.AttrSize: {
+					Type:         schema.TypeInt,
+					Optional:     true,
+					Computed:     true,
+					AtLeastOneOf: []string{names.AttrSize, names.AttrSnapshotID},
+				},
+				names.AttrSnapshotID: {
+					Type:         schema.TypeString,
+					Optional:     true,
+					Computed:     true,
+					ForceNew:     true,
+					AtLeastOneOf: []string{names.AttrSize, names.AttrSnapshotID},
+				},
+				names.AttrTags:    tftags.TagsSchema(),
+				names.AttrTagsAll: tftags.TagsSchemaOptionalComputedWarnShouldBeComputedOnly(),
+				names.AttrThroughput: {
+					Type:         schema.TypeInt,
+					Optional:     true,
+					Computed:     true,
+					ValidateFunc: validation.IntBetween(125, 2000),
+				},
+				names.AttrType: {
+					Type:     schema.TypeString,
+					Optional: true,
+					Computed: true,
+				},
+				"volume_initialization_rate": {
+					Type:         schema.TypeInt,
+					Optional:     true,
+					ValidateFunc: validation.IntBetween(100, 300),
+				},
+			}
 		},
 	}
 }
 
-func resourceEBSVolumeCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceEBSVolumeCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).EC2Conn(ctx)
+	conn := meta.(*conns.AWSClient).EC2Client(ctx)
 
-	input := &ec2.CreateVolumeInput{
-		AvailabilityZone:  aws.String(d.Get("availability_zone").(string)),
-		ClientToken:       aws.String(id.UniqueId()),
-		TagSpecifications: getTagSpecificationsIn(ctx, ec2.ResourceTypeVolume),
+	input := ec2.CreateVolumeInput{
+		AvailabilityZone:  aws.String(d.Get(names.AttrAvailabilityZone).(string)),
+		ClientToken:       aws.String(create.UniqueId(ctx)),
+		TagSpecifications: getTagSpecificationsIn(ctx, awstypes.ResourceTypeVolume),
 	}
 
-	if value, ok := d.GetOk("encrypted"); ok {
+	if value, ok := d.GetOk(names.AttrEncrypted); ok {
 		input.Encrypted = aws.Bool(value.(bool))
 	}
 
-	if value, ok := d.GetOk("iops"); ok {
-		input.Iops = aws.Int64(int64(value.(int)))
+	if value, ok := d.GetOk(names.AttrIOPS); ok {
+		input.Iops = aws.Int32(int32(value.(int)))
 	}
 
-	if value, ok := d.GetOk("kms_key_id"); ok {
+	if value, ok := d.GetOk(names.AttrKMSKeyID); ok {
 		input.KmsKeyId = aws.String(value.(string))
 	}
 
@@ -150,48 +164,53 @@ func resourceEBSVolumeCreate(ctx context.Context, d *schema.ResourceData, meta i
 		input.MultiAttachEnabled = aws.Bool(value.(bool))
 	}
 
-	if value, ok := d.GetOk("outpost_arn"); ok {
+	if value, ok := d.GetOk(names.AttrOutpostARN); ok {
 		input.OutpostArn = aws.String(value.(string))
 	}
 
-	if value, ok := d.GetOk("size"); ok {
-		input.Size = aws.Int64(int64(value.(int)))
+	if value, ok := d.GetOk(names.AttrSize); ok {
+		input.Size = aws.Int32(int32(value.(int)))
 	}
 
-	if value, ok := d.GetOk("snapshot_id"); ok {
+	if value, ok := d.GetOk(names.AttrSnapshotID); ok {
 		input.SnapshotId = aws.String(value.(string))
 	}
 
-	if value, ok := d.GetOk("throughput"); ok {
-		input.Throughput = aws.Int64(int64(value.(int)))
+	if value, ok := d.GetOk(names.AttrThroughput); ok {
+		input.Throughput = aws.Int32(int32(value.(int)))
 	}
 
-	if value, ok := d.GetOk("type"); ok {
-		input.VolumeType = aws.String(value.(string))
+	if value, ok := d.GetOk(names.AttrType); ok {
+		input.VolumeType = awstypes.VolumeType(value.(string))
 	}
 
-	output, err := conn.CreateVolumeWithContext(ctx, input)
+	if value, ok := d.GetOk("volume_initialization_rate"); ok {
+		input.VolumeInitializationRate = aws.Int32(int32(value.(int)))
+	}
+
+	output, err := conn.CreateVolume(ctx, &input)
 
 	if err != nil {
 		return sdkdiag.AppendErrorf(diags, "creating EBS Volume: %s", err)
 	}
 
-	d.SetId(aws.StringValue(output.VolumeId))
+	d.SetId(aws.ToString(output.VolumeId))
 
-	if _, err := WaitVolumeCreated(ctx, conn, d.Id(), d.Timeout(schema.TimeoutCreate)); err != nil {
+	if _, err := waitVolumeCreated(ctx, conn, d.Id(), d.Timeout(schema.TimeoutCreate)); err != nil {
 		return sdkdiag.AppendErrorf(diags, "waiting for EBS Volume (%s) create: %s", d.Id(), err)
 	}
 
 	return append(diags, resourceEBSVolumeRead(ctx, d, meta)...)
 }
 
-func resourceEBSVolumeRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceEBSVolumeRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).EC2Conn(ctx)
+	c := meta.(*conns.AWSClient)
+	conn := c.EC2Client(ctx)
 
-	volume, err := FindEBSVolumeByID(ctx, conn, d.Id())
+	volume, err := findEBSVolumeByID(ctx, conn, d.Id())
 
-	if !d.IsNewResource() && tfresource.NotFound(err) {
+	if !d.IsNewResource() && retry.NotFound(err) {
 		log.Printf("[WARN] EBS Volume %s not found, removing from state", d.Id())
 		d.SetId("")
 		return diags
@@ -201,73 +220,102 @@ func resourceEBSVolumeRead(ctx context.Context, d *schema.ResourceData, meta int
 		return sdkdiag.AppendErrorf(diags, "reading EBS Volume (%s): %s", d.Id(), err)
 	}
 
-	arn := arn.ARN{
-		Partition: meta.(*conns.AWSClient).Partition,
-		Service:   ec2.ServiceName,
-		Region:    meta.(*conns.AWSClient).Region,
-		AccountID: meta.(*conns.AWSClient).AccountID,
-		Resource:  fmt.Sprintf("volume/%s", d.Id()),
+	if err := resourceEBSVolumeFlatten(ctx, c, volume, d); err != nil {
+		return sdkdiag.AppendErrorf(diags, "reading EBS Volume (%s): %s", d.Id(), err)
 	}
-	d.Set("arn", arn.String())
-	d.Set("availability_zone", volume.AvailabilityZone)
-	d.Set("encrypted", volume.Encrypted)
-	d.Set("iops", volume.Iops)
-	d.Set("kms_key_id", volume.KmsKeyId)
-	d.Set("multi_attach_enabled", volume.MultiAttachEnabled)
-	d.Set("outpost_arn", volume.OutpostArn)
-	d.Set("size", volume.Size)
-	d.Set("snapshot_id", volume.SnapshotId)
-	d.Set("throughput", volume.Throughput)
-	d.Set("type", volume.VolumeType)
-
-	setTagsOut(ctx, volume.Tags)
 
 	return diags
 }
 
-func resourceEBSVolumeUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).EC2Conn(ctx)
+func resourceEBSVolumeFlatten(ctx context.Context, awsClient *conns.AWSClient, volume *awstypes.Volume, d *schema.ResourceData) error {
+	if err := d.Set(names.AttrARN, ebsVolumeARN(ctx, awsClient, aws.ToString(volume.VolumeId))); err != nil {
+		return fmt.Errorf("setting %s: %w", names.AttrARN, err)
+	}
+	if err := d.Set(names.AttrAvailabilityZone, volume.AvailabilityZone); err != nil {
+		return fmt.Errorf("setting %s: %w", names.AttrAvailabilityZone, err)
+	}
+	if err := d.Set(names.AttrCreateTime, volume.CreateTime.Format(time.RFC3339)); err != nil {
+		return fmt.Errorf("setting %s: %w", names.AttrCreateTime, err)
+	}
+	if err := d.Set(names.AttrEncrypted, volume.Encrypted); err != nil {
+		return fmt.Errorf("setting %s: %w", names.AttrEncrypted, err)
+	}
+	if err := d.Set(names.AttrIOPS, volume.Iops); err != nil {
+		return fmt.Errorf("setting %s: %w", names.AttrIOPS, err)
+	}
+	if err := d.Set(names.AttrKMSKeyID, volume.KmsKeyId); err != nil {
+		return fmt.Errorf("setting %s: %w", names.AttrKMSKeyID, err)
+	}
+	if err := d.Set("multi_attach_enabled", volume.MultiAttachEnabled); err != nil {
+		return fmt.Errorf("setting multi_attach_enabled: %w", err)
+	}
+	if err := d.Set(names.AttrOutpostARN, volume.OutpostArn); err != nil {
+		return fmt.Errorf("setting outpost_arn: %w", err)
+	}
+	if err := d.Set(names.AttrSize, volume.Size); err != nil {
+		return fmt.Errorf("setting %s: %w", names.AttrSize, err)
+	}
+	if err := d.Set(names.AttrSnapshotID, volume.SnapshotId); err != nil {
+		return fmt.Errorf("setting %s: %w", names.AttrSnapshotID, err)
+	}
+	if err := d.Set(names.AttrThroughput, volume.Throughput); err != nil {
+		return fmt.Errorf("setting %s: %w", names.AttrThroughput, err)
+	}
+	if err := d.Set(names.AttrType, volume.VolumeType); err != nil {
+		return fmt.Errorf("setting %s: %w", names.AttrType, err)
+	}
+	if err := d.Set("volume_initialization_rate", volume.VolumeInitializationRate); err != nil {
+		return fmt.Errorf("setting volume_initialization_rate: %w", err)
+	}
 
-	if d.HasChangesExcept("tags", "tags_all") {
-		input := &ec2.ModifyVolumeInput{
+	setTagsOut(ctx, volume.Tags)
+
+	return nil
+}
+
+func resourceEBSVolumeUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+	conn := meta.(*conns.AWSClient).EC2Client(ctx)
+
+	if d.HasChangesExcept(names.AttrTags, names.AttrTagsAll) {
+		input := ec2.ModifyVolumeInput{
 			VolumeId: aws.String(d.Id()),
 		}
 
-		if d.HasChange("iops") {
-			input.Iops = aws.Int64(int64(d.Get("iops").(int)))
+		if d.HasChange(names.AttrIOPS) {
+			input.Iops = aws.Int32(int32(d.Get(names.AttrIOPS).(int)))
 		}
 
-		if d.HasChange("size") {
-			input.Size = aws.Int64(int64(d.Get("size").(int)))
+		if d.HasChange(names.AttrSize) {
+			input.Size = aws.Int32(int32(d.Get(names.AttrSize).(int)))
 		}
 
 		// "If no throughput value is specified, the existing value is retained."
 		// Not currently correct, so always specify any non-zero throughput value.
 		// Throughput is valid only for gp3 volumes.
-		if v := d.Get("throughput").(int); v > 0 && d.Get("type").(string) == ec2.VolumeTypeGp3 {
-			input.Throughput = aws.Int64(int64(v))
+		if v := d.Get(names.AttrThroughput).(int); v > 0 && d.Get(names.AttrType).(string) == string(awstypes.VolumeTypeGp3) {
+			input.Throughput = aws.Int32(int32(v))
 		}
 
-		if d.HasChange("type") {
-			volumeType := d.Get("type").(string)
-			input.VolumeType = aws.String(volumeType)
+		if d.HasChange(names.AttrType) {
+			volumeType := awstypes.VolumeType(d.Get(names.AttrType).(string))
+			input.VolumeType = volumeType
 
 			// Get Iops value because in the ec2.ModifyVolumeInput API,
 			// if you change the volume type to io1, io2, or gp3, the default is 3,000.
 			// https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_ModifyVolume.html
-			if volumeType == ec2.VolumeTypeIo1 || volumeType == ec2.VolumeTypeIo2 || volumeType == ec2.VolumeTypeGp3 {
-				input.Iops = aws.Int64(int64(d.Get("iops").(int)))
+			if volumeType == awstypes.VolumeTypeIo1 || volumeType == awstypes.VolumeTypeIo2 || volumeType == awstypes.VolumeTypeGp3 {
+				input.Iops = aws.Int32(int32(d.Get(names.AttrIOPS).(int)))
 			}
 		}
 
-		_, err := conn.ModifyVolumeWithContext(ctx, input)
+		_, err := conn.ModifyVolume(ctx, &input)
 
 		if err != nil {
 			return sdkdiag.AppendErrorf(diags, "modifying EBS Volume (%s): %s", d.Id(), err)
 		}
 
-		if _, err := WaitVolumeUpdated(ctx, conn, d.Id(), d.Timeout(schema.TimeoutUpdate)); err != nil {
+		if _, err := waitVolumeUpdated(ctx, conn, d.Id(), d.Timeout(schema.TimeoutUpdate)); err != nil {
 			return sdkdiag.AppendErrorf(diags, "waiting for EBS Volume (%s) update: %s", d.Id(), err)
 		}
 	}
@@ -275,20 +323,19 @@ func resourceEBSVolumeUpdate(ctx context.Context, d *schema.ResourceData, meta i
 	return append(diags, resourceEBSVolumeRead(ctx, d, meta)...)
 }
 
-func resourceEBSVolumeDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceEBSVolumeDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).EC2Conn(ctx)
+	conn := meta.(*conns.AWSClient).EC2Client(ctx)
 
 	if d.Get("final_snapshot").(bool) {
-		input := &ec2.CreateSnapshotInput{
-			TagSpecifications: tagSpecificationsFromMap(ctx, d.Get("tags_all").(map[string]interface{}), ec2.ResourceTypeSnapshot),
+		input := ec2.CreateSnapshotInput{
+			TagSpecifications: tagSpecificationsFromMap(ctx, d.Get(names.AttrTagsAll).(map[string]any), awstypes.ResourceTypeSnapshot),
 			VolumeId:          aws.String(d.Id()),
 		}
 
-		log.Printf("[DEBUG] Creating EBS Snapshot: %s", input)
 		outputRaw, err := tfresource.RetryWhenAWSErrMessageContains(ctx, 1*time.Minute,
-			func() (interface{}, error) {
-				return conn.CreateSnapshotWithContext(ctx, input)
+			func(ctx context.Context) (any, error) {
+				return conn.CreateSnapshot(ctx, &input)
 			},
 			errCodeSnapshotCreationPerVolumeRateExceeded, "The maximum per volume CreateSnapshot request rate has been exceeded")
 
@@ -296,13 +343,11 @@ func resourceEBSVolumeDelete(ctx context.Context, d *schema.ResourceData, meta i
 			return sdkdiag.AppendErrorf(diags, "creating EBS Snapshot (%s): %s", d.Id(), err)
 		}
 
-		snapshotID := aws.StringValue(outputRaw.(*ec2.Snapshot).SnapshotId)
+		snapshotID := aws.ToString(outputRaw.(*ec2.CreateSnapshotOutput).SnapshotId)
 
 		_, err = tfresource.RetryWhenAWSErrCodeEquals(ctx, d.Timeout(schema.TimeoutDelete),
-			func() (interface{}, error) {
-				return nil, conn.WaitUntilSnapshotCompletedWithContext(ctx, &ec2.DescribeSnapshotsInput{
-					SnapshotIds: aws.StringSlice([]string{snapshotID}),
-				})
+			func(ctx context.Context) (any, error) {
+				return waitSnapshotCompleted(ctx, conn, snapshotID, d.Timeout(schema.TimeoutDelete))
 			},
 			errCodeResourceNotReady)
 
@@ -312,11 +357,12 @@ func resourceEBSVolumeDelete(ctx context.Context, d *schema.ResourceData, meta i
 	}
 
 	log.Printf("[DEBUG] Deleting EBS Volume: %s", d.Id())
+	input := ec2.DeleteVolumeInput{
+		VolumeId: aws.String(d.Id()),
+	}
 	_, err := tfresource.RetryWhenAWSErrCodeEquals(ctx, d.Timeout(schema.TimeoutDelete),
-		func() (interface{}, error) {
-			return conn.DeleteVolumeWithContext(ctx, &ec2.DeleteVolumeInput{
-				VolumeId: aws.String(d.Id()),
-			})
+		func(ctx context.Context) (any, error) {
+			return conn.DeleteVolume(ctx, &input)
 		},
 		errCodeVolumeInUse)
 
@@ -328,18 +374,18 @@ func resourceEBSVolumeDelete(ctx context.Context, d *schema.ResourceData, meta i
 		return sdkdiag.AppendErrorf(diags, "deleting EBS Volume (%s): %s", d.Id(), err)
 	}
 
-	if _, err := WaitVolumeDeleted(ctx, conn, d.Id(), d.Timeout(schema.TimeoutDelete)); err != nil {
+	if _, err := waitVolumeDeleted(ctx, conn, d.Id(), d.Timeout(schema.TimeoutDelete)); err != nil {
 		return sdkdiag.AppendErrorf(diags, "waiting for EBS Volume (%s) delete: %s", d.Id(), err)
 	}
 
 	return diags
 }
 
-func resourceEBSVolumeCustomizeDiff(_ context.Context, diff *schema.ResourceDiff, meta interface{}) error {
-	iops := diff.Get("iops").(int)
+func resourceEBSVolumeCustomizeDiff(_ context.Context, diff *schema.ResourceDiff, meta any) error {
+	iops := diff.Get(names.AttrIOPS).(int)
 	multiAttachEnabled := diff.Get("multi_attach_enabled").(bool)
-	throughput := diff.Get("throughput").(int)
-	volumeType := diff.Get("type").(string)
+	throughput := diff.Get(names.AttrThroughput).(int)
+	volumeType := awstypes.VolumeType(diff.Get(names.AttrType).(string))
 
 	if diff.Id() == "" {
 		// Create.
@@ -351,12 +397,12 @@ func resourceEBSVolumeCustomizeDiff(_ context.Context, diff *schema.ResourceDiff
 		// for an unsupported storage type.
 		// Reference: https://github.com/hashicorp/terraform-provider-aws/issues/12667
 		switch volumeType {
-		case ec2.VolumeTypeIo1, ec2.VolumeTypeIo2:
+		case awstypes.VolumeTypeIo1, awstypes.VolumeTypeIo2:
 			if iops == 0 {
 				return fmt.Errorf("'iops' must be set when 'type' is '%s'", volumeType)
 			}
 
-		case ec2.VolumeTypeGp3:
+		case awstypes.VolumeTypeGp3:
 
 		default:
 			if iops != 0 {
@@ -365,22 +411,33 @@ func resourceEBSVolumeCustomizeDiff(_ context.Context, diff *schema.ResourceDiff
 		}
 
 		// MultiAttachEnabled is supported with io1 & io2 volumes only.
-		if multiAttachEnabled && volumeType != ec2.VolumeTypeIo1 && volumeType != ec2.VolumeTypeIo2 {
+		if multiAttachEnabled && volumeType != awstypes.VolumeTypeIo1 && volumeType != awstypes.VolumeTypeIo2 {
 			return fmt.Errorf("'multi_attach_enabled' must not be set when 'type' is '%s'", volumeType)
 		}
 
 		// Throughput is valid only for gp3 volumes.
-		if throughput > 0 && volumeType != ec2.VolumeTypeGp3 {
+		if throughput > 0 && volumeType != awstypes.VolumeTypeGp3 {
 			return fmt.Errorf("'throughput' must not be set when 'type' is '%s'", volumeType)
+		}
+
+		config := diff.GetRawConfig()
+		if v := config.GetAttr(names.AttrSnapshotID); v.IsKnown() && v.IsNull() {
+			if v := config.GetAttr("volume_initialization_rate"); v.IsKnown() && !v.IsNull() {
+				return fmt.Errorf("'volume_initialization_rate' must not be set unless 'snapshot_id' is set")
+			}
 		}
 	} else {
 		// Update.
 
 		// Setting 'iops = 0' is a no-op if the volume type does not require Iops to be specified.
-		if diff.HasChange("iops") && volumeType != ec2.VolumeTypeIo1 && volumeType != ec2.VolumeTypeIo2 && volumeType != ec2.VolumeTypeGp3 && iops == 0 {
-			return diff.Clear("iops")
+		if diff.HasChange(names.AttrIOPS) && volumeType != awstypes.VolumeTypeIo1 && volumeType != awstypes.VolumeTypeIo2 && volumeType != awstypes.VolumeTypeGp3 && iops == 0 {
+			return diff.Clear(names.AttrIOPS)
 		}
 	}
 
 	return nil
+}
+
+func ebsVolumeARN(ctx context.Context, c *conns.AWSClient, volumeID string) string {
+	return c.RegionalARN(ctx, names.EC2, "volume/"+volumeID)
 }

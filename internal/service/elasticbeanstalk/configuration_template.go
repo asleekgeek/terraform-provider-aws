@@ -1,5 +1,7 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package elasticbeanstalk
 
@@ -7,73 +9,76 @@ import (
 	"context"
 	"log"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/elasticbeanstalk"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/elasticbeanstalk"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/elasticbeanstalk/types"
+	"github.com/hashicorp/aws-sdk-go-base/v2/tfawserr"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-// @SDKResource("aws_elastic_beanstalk_configuration_template")
-func ResourceConfigurationTemplate() *schema.Resource {
+// @SDKResource("aws_elastic_beanstalk_configuration_template", name="Configuration Template")
+func resourceConfigurationTemplate() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceConfigurationTemplateCreate,
 		ReadWithoutTimeout:   resourceConfigurationTemplateRead,
 		UpdateWithoutTimeout: resourceConfigurationTemplateUpdate,
 		DeleteWithoutTimeout: resourceConfigurationTemplateDelete,
 
-		Schema: map[string]*schema.Schema{
-			"application": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-			"description": {
-				Type:     schema.TypeString,
-				Optional: true,
-			},
-			"environment_id": {
-				Type:     schema.TypeString,
-				Optional: true,
-				ForceNew: true,
-			},
-			"name": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-			"setting": {
-				Type:     schema.TypeSet,
-				Optional: true,
-				Computed: true,
-				Elem:     settingSchema(),
-				Set:      optionSettingValueHash,
-			},
-			"solution_stack_name": {
-				Type:     schema.TypeString,
-				Optional: true,
-				ForceNew: true,
-			},
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				"application": {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+				names.AttrDescription: {
+					Type:     schema.TypeString,
+					Optional: true,
+				},
+				"environment_id": {
+					Type:     schema.TypeString,
+					Optional: true,
+					ForceNew: true,
+				},
+				names.AttrName: {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+				"setting": {
+					Type:     schema.TypeSet,
+					Optional: true,
+					Computed: true,
+					Elem:     settingSchema(),
+					Set:      hashSettingsValue,
+				},
+				"solution_stack_name": {
+					Type:     schema.TypeString,
+					Optional: true,
+					ForceNew: true,
+				},
+			}
 		},
 	}
 }
 
-func resourceConfigurationTemplateCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceConfigurationTemplateCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).ElasticBeanstalkConn(ctx)
+	conn := meta.(*conns.AWSClient).ElasticBeanstalkClient(ctx)
 
-	name := d.Get("name").(string)
+	name := d.Get(names.AttrName).(string)
 	input := &elasticbeanstalk.CreateConfigurationTemplateInput{
 		ApplicationName: aws.String(d.Get("application").(string)),
-		OptionSettings:  gatherOptionSettings(d),
 		TemplateName:    aws.String(name),
 	}
 
-	if attr, ok := d.GetOk("description"); ok {
+	if attr, ok := d.GetOk(names.AttrDescription); ok {
 		input.Description = aws.String(attr.(string))
 	}
 
@@ -81,28 +86,32 @@ func resourceConfigurationTemplateCreate(ctx context.Context, d *schema.Resource
 		input.EnvironmentId = aws.String(attr.(string))
 	}
 
+	if v, ok := d.GetOk("setting"); ok && v.(*schema.Set).Len() > 0 {
+		input.OptionSettings = expandConfigurationOptionSettings(v.(*schema.Set).List())
+	}
+
 	if attr, ok := d.GetOk("solution_stack_name"); ok {
 		input.SolutionStackName = aws.String(attr.(string))
 	}
 
-	output, err := conn.CreateConfigurationTemplateWithContext(ctx, input)
+	output, err := conn.CreateConfigurationTemplate(ctx, input)
 
 	if err != nil {
 		return sdkdiag.AppendErrorf(diags, "creating Elastic Beanstalk Configuration Template (%s): %s", name, err)
 	}
 
-	d.SetId(aws.StringValue(output.TemplateName))
+	d.SetId(aws.ToString(output.TemplateName))
 
 	return append(diags, resourceConfigurationTemplateRead(ctx, d, meta)...)
 }
 
-func resourceConfigurationTemplateRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceConfigurationTemplateRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).ElasticBeanstalkConn(ctx)
+	conn := meta.(*conns.AWSClient).ElasticBeanstalkClient(ctx)
 
-	settings, err := FindConfigurationSettingsByTwoPartKey(ctx, conn, d.Get("application").(string), d.Id())
+	settings, err := findConfigurationSettingsByTwoPartKey(ctx, conn, d.Get("application").(string), d.Id())
 
-	if !d.IsNewResource() && tfresource.NotFound(err) {
+	if !d.IsNewResource() && retry.NotFound(err) {
 		log.Printf("[WARN] Elastic Beanstalk Configuration Template (%s) not found, removing from state", d.Id())
 		d.SetId("")
 		return diags
@@ -113,25 +122,25 @@ func resourceConfigurationTemplateRead(ctx context.Context, d *schema.ResourceDa
 	}
 
 	d.Set("application", settings.ApplicationName)
-	d.Set("description", settings.Description)
-	d.Set("name", settings.TemplateName)
+	d.Set(names.AttrDescription, settings.Description)
+	d.Set(names.AttrName, settings.TemplateName)
 	d.Set("solution_stack_name", settings.SolutionStackName)
 
 	return diags
 }
 
-func resourceConfigurationTemplateUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceConfigurationTemplateUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).ElasticBeanstalkConn(ctx)
+	conn := meta.(*conns.AWSClient).ElasticBeanstalkClient(ctx)
 
-	if d.HasChange("description") {
+	if d.HasChange(names.AttrDescription) {
 		input := &elasticbeanstalk.UpdateConfigurationTemplateInput{
 			ApplicationName: aws.String(d.Get("application").(string)),
-			Description:     aws.String(d.Get("description").(string)),
+			Description:     aws.String(d.Get(names.AttrDescription).(string)),
 			TemplateName:    aws.String(d.Id()),
 		}
 
-		_, err := conn.UpdateConfigurationTemplateWithContext(ctx, input)
+		_, err := conn.UpdateConfigurationTemplate(ctx, input)
 
 		if err != nil {
 			return sdkdiag.AppendErrorf(diags, "updating Elastic Beanstalk Configuration Template (%s): %s", d.Id(), err)
@@ -140,18 +149,8 @@ func resourceConfigurationTemplateUpdate(ctx context.Context, d *schema.Resource
 
 	if d.HasChange("setting") {
 		o, n := d.GetChange("setting")
-		if o == nil {
-			o = new(schema.Set)
-		}
-		if n == nil {
-			n = new(schema.Set)
-		}
-
-		os := o.(*schema.Set)
-		ns := n.(*schema.Set)
-
-		rm := extractOptionSettings(os.Difference(ns))
-		add := extractOptionSettings(ns.Difference(os))
+		os, ns := o.(*schema.Set), n.(*schema.Set)
+		add, del := expandConfigurationOptionSettings(ns.Difference(os).List()), expandConfigurationOptionSettings(os.Difference(ns).List())
 
 		// Additions and removals of options are done in a single API call, so we
 		// can't do our normal "remove these" and then later "add these", re-adding
@@ -161,13 +160,44 @@ func resourceConfigurationTemplateUpdate(ctx context.Context, d *schema.Resource
 		// conflict. Here we loop through all the initial removables from the set
 		// difference, and we build up a slice of settings not found in the "add"
 		// set
-		var remove []*elasticbeanstalk.ConfigurationOptionSetting
-		for _, r := range rm {
-			for _, a := range add {
-				if aws.StringValue(r.Namespace) == aws.StringValue(a.Namespace) &&
-					aws.StringValue(r.OptionName) == aws.StringValue(a.OptionName) {
-					continue
+
+		defaultResourceName := func(ns *string) *string {
+			switch aws.ToString(ns) {
+			case "aws:autoscaling:asg":
+				return aws.String("AWSEBAutoScalingGroup")
+			case "aws:autoscaling:launchconfiguration":
+				return aws.String("AWSEBAutoScalingLaunchConfiguration")
+			default:
+				return nil
+			}
+		}
+		ensureResourceName := func(s *awstypes.ConfigurationOptionSetting) {
+			if s.ResourceName == nil || aws.ToString(s.ResourceName) == "" {
+				if rn := defaultResourceName(s.Namespace); rn != nil {
+					s.ResourceName = rn
 				}
+			}
+		}
+
+		for i := range add {
+			ensureResourceName(&add[i])
+		}
+		for i := range del {
+			ensureResourceName(&del[i])
+		}
+
+		key := func(ns, on, rn *string) string {
+			return aws.ToString(ns) + "|" + aws.ToString(on) + "|" + aws.ToString(rn)
+		}
+
+		addKeys := make(map[string]struct{}, len(add))
+		for _, a := range add {
+			addKeys[key(a.Namespace, a.OptionName, a.ResourceName)] = struct{}{}
+		}
+
+		var remove []awstypes.ConfigurationOptionSetting
+		for _, r := range del {
+			if _, exists := addKeys[key(r.Namespace, r.OptionName, r.ResourceName)]; !exists {
 				remove = append(remove, r)
 			}
 		}
@@ -178,14 +208,15 @@ func resourceConfigurationTemplateUpdate(ctx context.Context, d *schema.Resource
 			TemplateName:    aws.String(d.Id()),
 		}
 
-		for _, elem := range remove {
-			input.OptionsToRemove = append(input.OptionsToRemove, &elasticbeanstalk.OptionSpecification{
-				Namespace:  elem.Namespace,
-				OptionName: elem.OptionName,
+		for _, v := range remove {
+			input.OptionsToRemove = append(input.OptionsToRemove, awstypes.OptionSpecification{
+				Namespace:    v.Namespace,
+				OptionName:   v.OptionName,
+				ResourceName: v.ResourceName,
 			})
 		}
 
-		_, err := conn.UpdateConfigurationTemplateWithContext(ctx, input)
+		_, err := conn.UpdateConfigurationTemplate(ctx, input)
 
 		if err != nil {
 			return sdkdiag.AppendErrorf(diags, "updating Elastic Beanstalk Configuration Template (%s): %s", d.Id(), err)
@@ -195,15 +226,21 @@ func resourceConfigurationTemplateUpdate(ctx context.Context, d *schema.Resource
 	return append(diags, resourceConfigurationTemplateRead(ctx, d, meta)...)
 }
 
-func resourceConfigurationTemplateDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceConfigurationTemplateDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).ElasticBeanstalkConn(ctx)
+	conn := meta.(*conns.AWSClient).ElasticBeanstalkClient(ctx)
 
 	log.Printf("[INFO] Deleting Elastic Beanstalk Configuration Template: %s", d.Id())
-	_, err := conn.DeleteConfigurationTemplateWithContext(ctx, &elasticbeanstalk.DeleteConfigurationTemplateInput{
+	_, err := conn.DeleteConfigurationTemplate(ctx, &elasticbeanstalk.DeleteConfigurationTemplateInput{
 		ApplicationName: aws.String(d.Get("application").(string)),
 		TemplateName:    aws.String(d.Id()),
 	})
+
+	if tfawserr.ErrMessageContains(err, errCodeInvalidParameterValue, "No Configuration Template named") ||
+		tfawserr.ErrMessageContains(err, errCodeInvalidParameterValue, "No Application named") ||
+		tfawserr.ErrMessageContains(err, errCodeInvalidParameterValue, "No Platform named") {
+		return diags
+	}
 
 	if err != nil {
 		return sdkdiag.AppendErrorf(diags, "deleting Elastic Beanstalk Configuration Template (%s): %s", d.Id(), err)
@@ -212,22 +249,33 @@ func resourceConfigurationTemplateDelete(ctx context.Context, d *schema.Resource
 	return diags
 }
 
-const (
-	errCodeInvalidParameterValue = "InvalidParameterValue"
-)
-
-func FindConfigurationSettingsByTwoPartKey(ctx context.Context, conn *elasticbeanstalk.ElasticBeanstalk, applicationName, templateName string) (*elasticbeanstalk.ConfigurationSettingsDescription, error) {
+func findConfigurationSettingsByTwoPartKey(ctx context.Context, conn *elasticbeanstalk.Client, applicationName, templateName string) (*awstypes.ConfigurationSettingsDescription, error) {
 	input := &elasticbeanstalk.DescribeConfigurationSettingsInput{
 		ApplicationName: aws.String(applicationName),
 		TemplateName:    aws.String(templateName),
 	}
 
-	output, err := conn.DescribeConfigurationSettingsWithContext(ctx, input)
+	return findConfigurationSettings(ctx, conn, input)
+}
 
-	if tfawserr.ErrMessageContains(err, errCodeInvalidParameterValue, "No Configuration Template named") || tfawserr.ErrMessageContains(err, errCodeInvalidParameterValue, "No Application named") || tfawserr.ErrMessageContains(err, errCodeInvalidParameterValue, "No Platform named") {
+func findConfigurationSettings(ctx context.Context, conn *elasticbeanstalk.Client, input *elasticbeanstalk.DescribeConfigurationSettingsInput) (*awstypes.ConfigurationSettingsDescription, error) {
+	output, err := findConfigurationSettingses(ctx, conn, input)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return tfresource.AssertSingleValueResult(output)
+}
+
+func findConfigurationSettingses(ctx context.Context, conn *elasticbeanstalk.Client, input *elasticbeanstalk.DescribeConfigurationSettingsInput) ([]awstypes.ConfigurationSettingsDescription, error) {
+	output, err := conn.DescribeConfigurationSettings(ctx, input)
+
+	if tfawserr.ErrMessageContains(err, errCodeInvalidParameterValue, "No Configuration Template named") ||
+		tfawserr.ErrMessageContains(err, errCodeInvalidParameterValue, "No Application named") ||
+		tfawserr.ErrMessageContains(err, errCodeInvalidParameterValue, "No Platform named") {
 		return nil, &retry.NotFoundError{
-			LastError:   err,
-			LastRequest: input,
+			LastError: err,
 		}
 	}
 
@@ -235,22 +283,9 @@ func FindConfigurationSettingsByTwoPartKey(ctx context.Context, conn *elasticbea
 		return nil, err
 	}
 
-	if output == nil || len(output.ConfigurationSettings) == 0 || output.ConfigurationSettings[0] == nil {
-		return nil, tfresource.NewEmptyResultError(input)
+	if output == nil {
+		return nil, tfresource.NewEmptyResultError()
 	}
 
-	if count := len(output.ConfigurationSettings); count > 1 {
-		return nil, tfresource.NewTooManyResultsError(count, input)
-	}
-
-	return output.ConfigurationSettings[0], nil
-}
-
-func gatherOptionSettings(d *schema.ResourceData) []*elasticbeanstalk.ConfigurationOptionSetting {
-	optionSettingsSet, ok := d.Get("setting").(*schema.Set)
-	if !ok || optionSettingsSet == nil {
-		optionSettingsSet = new(schema.Set)
-	}
-
-	return extractOptionSettings(optionSettingsSet)
+	return output.ConfigurationSettings, nil
 }

@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package sns_test
@@ -12,14 +12,13 @@ import (
 	"testing"
 
 	"github.com/YakDriver/regexache"
-	"github.com/aws/aws-sdk-go/service/sns"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tfsns "github.com/hashicorp/terraform-provider-aws/internal/service/sns"
-	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 /**
@@ -47,7 +46,7 @@ type testAccPlatformApplicationPlatform struct {
 func testAccPlatformApplicationPlatformFromEnv(t *testing.T, allowedApnsAuthType string) []*testAccPlatformApplicationPlatform {
 	platforms := make([]*testAccPlatformApplicationPlatform, 0, 2)
 
-	if os.Getenv("APNS_SANDBOX_CREDENTIAL") != "" && allowedApnsAuthType == "certificate" {
+	if os.Getenv("APNS_SANDBOX_CREDENTIAL") != "" && allowedApnsAuthType == names.AttrCertificate {
 		if os.Getenv("APNS_SANDBOX_PRINCIPAL") == "" {
 			t.Fatalf("APNS_SANDBOX_CREDENTIAL set but missing APNS_SANDBOX_PRINCIPAL")
 		}
@@ -56,10 +55,10 @@ func testAccPlatformApplicationPlatformFromEnv(t *testing.T, allowedApnsAuthType
 			Name:         "APNS_SANDBOX",
 			Credential:   fmt.Sprintf("<<EOF\n%s\nEOF\n", strings.TrimSpace(os.Getenv("APNS_SANDBOX_CREDENTIAL"))),
 			Principal:    fmt.Sprintf("<<EOF\n%s\nEOF\n", strings.TrimSpace(os.Getenv("APNS_SANDBOX_PRINCIPAL"))),
-			ApnsAuthType: "certificate",
+			ApnsAuthType: names.AttrCertificate,
 		}
 		platforms = append(platforms, platform)
-	} else if os.Getenv("APNS_SANDBOX_CREDENTIAL_PATH") != "" && allowedApnsAuthType == "certificate" {
+	} else if os.Getenv("APNS_SANDBOX_CREDENTIAL_PATH") != "" && allowedApnsAuthType == names.AttrCertificate {
 		if os.Getenv("APNS_SANDBOX_PRINCIPAL_PATH") == "" {
 			t.Fatalf("APNS_SANDBOX_CREDENTIAL_PATH set but missing APNS_SANDBOX_PRINCIPAL_PATH")
 		}
@@ -68,7 +67,7 @@ func testAccPlatformApplicationPlatformFromEnv(t *testing.T, allowedApnsAuthType
 			Name:         "APNS_SANDBOX",
 			Credential:   strconv.Quote(fmt.Sprintf("${file(pathexpand(%q))}", os.Getenv("APNS_SANDBOX_CREDENTIAL_PATH"))),
 			Principal:    strconv.Quote(fmt.Sprintf("${file(pathexpand(%q))}", os.Getenv("APNS_SANDBOX_PRINCIPAL_PATH"))),
-			ApnsAuthType: "certificate",
+			ApnsAuthType: names.AttrCertificate,
 		}
 		platforms = append(platforms, platform)
 	} else if os.Getenv("APNS_SANDBOX_TOKEN_CREDENTIAL") != "" && allowedApnsAuthType == "token" {
@@ -99,7 +98,7 @@ func testAccPlatformApplicationPlatformFromEnv(t *testing.T, allowedApnsAuthType
 	return platforms
 }
 
-func TestDecodePlatformApplicationID(t *testing.T) {
+func TestParsePlatformApplicationResourceID(t *testing.T) {
 	t.Parallel()
 
 	var testCases = []struct {
@@ -154,7 +153,7 @@ func TestDecodePlatformApplicationID(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		arn, name, platform, err := tfsns.DecodePlatformApplicationID(tc.Input)
+		arn, name, platform, err := tfsns.ParsePlatformApplicationResourceID(tc.Input)
 		if tc.ErrCount == 0 && err != nil {
 			t.Fatalf("expected %q not to trigger an error, received: %s", tc.Input, err)
 		}
@@ -175,34 +174,29 @@ func TestDecodePlatformApplicationID(t *testing.T) {
 
 func TestAccSNSPlatformApplication_GCM_basic(t *testing.T) {
 	ctx := acctest.Context(t)
-	key := "GCM_API_KEY"
-	apiKey := os.Getenv(key)
-	if apiKey == "" {
-		t.Skipf("Environment variable %s is not set", key)
-	}
-
+	apiKey := acctest.SkipIfEnvVarNotSet(t, "GCM_API_KEY")
 	resourceName := "aws_sns_platform_application.test"
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, sns.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SNSServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckPlatformApplicationDestroy(ctx),
+		CheckDestroy:             testAccCheckPlatformApplicationDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccPlatformApplicationConfig_gcmBasic(rName, apiKey),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckPlatformApplicationExists(ctx, resourceName),
+					testAccCheckPlatformApplicationExists(ctx, t, resourceName),
 					resource.TestCheckNoResourceAttr(resourceName, "apple_platform_bundle_id"),
 					resource.TestCheckNoResourceAttr(resourceName, "apple_platform_team_id"),
-					acctest.CheckResourceAttrRegionalARN(resourceName, "arn", "sns", fmt.Sprintf("app/GCM/%s", rName)),
+					acctest.CheckResourceAttrRegionalARN(ctx, resourceName, names.AttrARN, "sns", fmt.Sprintf("app/GCM/%s", rName)),
 					resource.TestCheckNoResourceAttr(resourceName, "event_delivery_failure_topic_arn"),
 					resource.TestCheckNoResourceAttr(resourceName, "event_endpoint_created_topic_arn"),
 					resource.TestCheckNoResourceAttr(resourceName, "event_endpoint_deleted_topic_arn"),
 					resource.TestCheckNoResourceAttr(resourceName, "event_endpoint_updated_topic_arn"),
 					resource.TestCheckNoResourceAttr(resourceName, "failure_feedback_role_arn"),
-					resource.TestCheckResourceAttr(resourceName, "name", rName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, rName),
 					resource.TestCheckResourceAttr(resourceName, "platform", "GCM"),
 					resource.TestCheckNoResourceAttr(resourceName, "success_feedback_role_arn"),
 					resource.TestCheckNoResourceAttr(resourceName, "success_feedback_sample_rate"),
@@ -220,28 +214,31 @@ func TestAccSNSPlatformApplication_GCM_basic(t *testing.T) {
 
 func TestAccSNSPlatformApplication_disappears(t *testing.T) {
 	ctx := acctest.Context(t)
-	key := "GCM_API_KEY"
-	apiKey := os.Getenv(key)
-	if apiKey == "" {
-		t.Skipf("Environment variable %s is not set", key)
-	}
-
+	apiKey := acctest.SkipIfEnvVarNotSet(t, "GCM_API_KEY")
 	resourceName := "aws_sns_platform_application.test"
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, sns.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SNSServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckPlatformApplicationDestroy(ctx),
+		CheckDestroy:             testAccCheckPlatformApplicationDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccPlatformApplicationConfig_gcmBasic(rName, apiKey),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckPlatformApplicationExists(ctx, resourceName),
-					acctest.CheckResourceDisappears(ctx, acctest.Provider, tfsns.ResourcePlatformApplication(), resourceName),
+					testAccCheckPlatformApplicationExists(ctx, t, resourceName),
+					acctest.CheckSDKResourceDisappears(ctx, t, tfsns.ResourcePlatformApplication(), resourceName),
 				),
 				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("aws_sns_platform_application.test", plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("aws_sns_platform_application.test", plancheck.ResourceActionCreate),
+					},
+				},
 			},
 		},
 	})
@@ -249,40 +246,35 @@ func TestAccSNSPlatformApplication_disappears(t *testing.T) {
 
 func TestAccSNSPlatformApplication_GCM_allAttributes(t *testing.T) {
 	ctx := acctest.Context(t)
-	key := "GCM_API_KEY"
-	apiKey := os.Getenv(key)
-	if apiKey == "" {
-		t.Skipf("Environment variable %s is not set", key)
-	}
-
+	apiKey := acctest.SkipIfEnvVarNotSet(t, "GCM_API_KEY")
 	resourceName := "aws_sns_platform_application.test"
 	topic0ResourceName := "aws_sns_topic.test.0"
 	topic1ResourceName := "aws_sns_topic.test.1"
 	role0ResourceName := "aws_iam_role.test.0"
 	role1ResourceName := "aws_iam_role.test.1"
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, sns.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.SNSServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckPlatformApplicationDestroy(ctx),
+		CheckDestroy:             testAccCheckPlatformApplicationDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccPlatformApplicationConfig_gcmAllAttributes(rName, apiKey),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckPlatformApplicationExists(ctx, resourceName),
+					testAccCheckPlatformApplicationExists(ctx, t, resourceName),
 					resource.TestCheckNoResourceAttr(resourceName, "apple_platform_bundle_id"),
 					resource.TestCheckNoResourceAttr(resourceName, "apple_platform_team_id"),
-					acctest.CheckResourceAttrRegionalARN(resourceName, "arn", "sns", fmt.Sprintf("app/GCM/%s", rName)),
-					resource.TestCheckResourceAttrPair(resourceName, "event_delivery_failure_topic_arn", topic0ResourceName, "arn"),
-					resource.TestCheckResourceAttrPair(resourceName, "event_endpoint_created_topic_arn", topic1ResourceName, "arn"),
-					resource.TestCheckResourceAttrPair(resourceName, "event_endpoint_deleted_topic_arn", topic0ResourceName, "arn"),
-					resource.TestCheckResourceAttrPair(resourceName, "event_endpoint_updated_topic_arn", topic1ResourceName, "arn"),
-					resource.TestCheckResourceAttrPair(resourceName, "failure_feedback_role_arn", role0ResourceName, "arn"),
-					resource.TestCheckResourceAttr(resourceName, "name", rName),
+					acctest.CheckResourceAttrRegionalARN(ctx, resourceName, names.AttrARN, "sns", fmt.Sprintf("app/GCM/%s", rName)),
+					resource.TestCheckResourceAttrPair(resourceName, "event_delivery_failure_topic_arn", topic0ResourceName, names.AttrARN),
+					resource.TestCheckResourceAttrPair(resourceName, "event_endpoint_created_topic_arn", topic1ResourceName, names.AttrARN),
+					resource.TestCheckResourceAttrPair(resourceName, "event_endpoint_deleted_topic_arn", topic0ResourceName, names.AttrARN),
+					resource.TestCheckResourceAttrPair(resourceName, "event_endpoint_updated_topic_arn", topic1ResourceName, names.AttrARN),
+					resource.TestCheckResourceAttrPair(resourceName, "failure_feedback_role_arn", role0ResourceName, names.AttrARN),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, rName),
 					resource.TestCheckResourceAttr(resourceName, "platform", "GCM"),
-					resource.TestCheckResourceAttrPair(resourceName, "success_feedback_role_arn", role1ResourceName, "arn"),
+					resource.TestCheckResourceAttrPair(resourceName, "success_feedback_role_arn", role1ResourceName, names.AttrARN),
 					resource.TestCheckResourceAttr(resourceName, "success_feedback_sample_rate", "25"),
 				),
 			},
@@ -295,18 +287,18 @@ func TestAccSNSPlatformApplication_GCM_allAttributes(t *testing.T) {
 			{
 				Config: testAccPlatformApplicationConfig_gcmAllAttributesUpdated(rName, apiKey),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckPlatformApplicationExists(ctx, resourceName),
+					testAccCheckPlatformApplicationExists(ctx, t, resourceName),
 					resource.TestCheckNoResourceAttr(resourceName, "apple_platform_bundle_id"),
 					resource.TestCheckNoResourceAttr(resourceName, "apple_platform_team_id"),
-					acctest.CheckResourceAttrRegionalARN(resourceName, "arn", "sns", fmt.Sprintf("app/GCM/%s", rName)),
-					resource.TestCheckResourceAttrPair(resourceName, "event_delivery_failure_topic_arn", topic1ResourceName, "arn"),
-					resource.TestCheckResourceAttrPair(resourceName, "event_endpoint_created_topic_arn", topic0ResourceName, "arn"),
-					resource.TestCheckResourceAttrPair(resourceName, "event_endpoint_deleted_topic_arn", topic1ResourceName, "arn"),
-					resource.TestCheckResourceAttrPair(resourceName, "event_endpoint_updated_topic_arn", topic0ResourceName, "arn"),
-					resource.TestCheckResourceAttrPair(resourceName, "failure_feedback_role_arn", role1ResourceName, "arn"),
-					resource.TestCheckResourceAttr(resourceName, "name", rName),
+					acctest.CheckResourceAttrRegionalARN(ctx, resourceName, names.AttrARN, "sns", fmt.Sprintf("app/GCM/%s", rName)),
+					resource.TestCheckResourceAttrPair(resourceName, "event_delivery_failure_topic_arn", topic1ResourceName, names.AttrARN),
+					resource.TestCheckResourceAttrPair(resourceName, "event_endpoint_created_topic_arn", topic0ResourceName, names.AttrARN),
+					resource.TestCheckResourceAttrPair(resourceName, "event_endpoint_deleted_topic_arn", topic1ResourceName, names.AttrARN),
+					resource.TestCheckResourceAttrPair(resourceName, "event_endpoint_updated_topic_arn", topic0ResourceName, names.AttrARN),
+					resource.TestCheckResourceAttrPair(resourceName, "failure_feedback_role_arn", role1ResourceName, names.AttrARN),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, rName),
 					resource.TestCheckResourceAttr(resourceName, "platform", "GCM"),
-					resource.TestCheckResourceAttrPair(resourceName, "success_feedback_role_arn", role0ResourceName, "arn"),
+					resource.TestCheckResourceAttrPair(resourceName, "success_feedback_role_arn", role0ResourceName, names.AttrARN),
 					resource.TestCheckResourceAttr(resourceName, "success_feedback_sample_rate", "50"),
 				),
 			},
@@ -316,29 +308,29 @@ func TestAccSNSPlatformApplication_GCM_allAttributes(t *testing.T) {
 
 func TestAccSNSPlatformApplication_basic(t *testing.T) {
 	ctx := acctest.Context(t)
-	platforms := testAccPlatformApplicationPlatformFromEnv(t, "certificate")
+	platforms := testAccPlatformApplicationPlatformFromEnv(t, names.AttrCertificate)
 	resourceName := "aws_sns_platform_application.test"
 
 	for _, platform := range platforms { //nolint:paralleltest
-		name := fmt.Sprintf("tf-acc-%d", sdkacctest.RandInt())
+		name := fmt.Sprintf("tf-acc-%d", acctest.RandInt(t))
 		platformPrincipalCheck := resource.TestCheckNoResourceAttr(resourceName, "platform_principal")
 		if platform.Principal != "" {
 			platformPrincipalCheck = resource.TestCheckResourceAttrSet(resourceName, "platform_principal")
 		}
 
 		t.Run(platform.Name, func(*testing.T) {
-			resource.ParallelTest(t, resource.TestCase{
+			acctest.ParallelTest(ctx, t, resource.TestCase{
 				PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-				ErrorCheck:               acctest.ErrorCheck(t, sns.EndpointsID),
+				ErrorCheck:               acctest.ErrorCheck(t, names.SNSServiceID),
 				ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-				CheckDestroy:             testAccCheckPlatformApplicationDestroy(ctx),
+				CheckDestroy:             testAccCheckPlatformApplicationDestroy(ctx, t),
 				Steps: []resource.TestStep{
 					{
 						Config: testAccPlatformApplicationConfig_basic(name, platform),
 						Check: resource.ComposeTestCheckFunc(
-							testAccCheckPlatformApplicationExists(ctx, resourceName),
-							acctest.MatchResourceAttrRegionalARN(resourceName, "arn", "sns", regexache.MustCompile(fmt.Sprintf("app/%s/%s$", platform.Name, name))),
-							resource.TestCheckResourceAttr(resourceName, "name", name),
+							testAccCheckPlatformApplicationExists(ctx, t, resourceName),
+							acctest.MatchResourceAttrRegionalARN(ctx, resourceName, names.AttrARN, "sns", regexache.MustCompile(fmt.Sprintf("app/%s/%s$", platform.Name, name))),
+							resource.TestCheckResourceAttr(resourceName, names.AttrName, name),
 							resource.TestCheckResourceAttr(resourceName, "platform", platform.Name),
 							resource.TestCheckResourceAttrSet(resourceName, "platform_credential"),
 							platformPrincipalCheck,
@@ -358,7 +350,7 @@ func TestAccSNSPlatformApplication_basic(t *testing.T) {
 
 func TestAccSNSPlatformApplication_basicAttributes(t *testing.T) {
 	ctx := acctest.Context(t)
-	platforms := testAccPlatformApplicationPlatformFromEnv(t, "certificate")
+	platforms := testAccPlatformApplicationPlatformFromEnv(t, names.AttrCertificate)
 	resourceName := "aws_sns_platform_application.test"
 
 	var testCases = []struct {
@@ -379,25 +371,25 @@ func TestAccSNSPlatformApplication_basicAttributes(t *testing.T) {
 
 			for _, tc := range testCases {
 				t.Run(fmt.Sprintf("%s/%s", platform.Name, tc.AttributeKey), func(*testing.T) {
-					name := fmt.Sprintf("tf-acc-%d", sdkacctest.RandInt())
+					name := fmt.Sprintf("tf-acc-%d", acctest.RandInt(t))
 
-					resource.ParallelTest(t, resource.TestCase{
+					acctest.Test(ctx, t, resource.TestCase{ // nosemgrep:ci.semgrep.acctest.testcase-use-paralleltest -- sequential subtests within parallel platform loop to avoid credential conflicts
 						PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-						ErrorCheck:               acctest.ErrorCheck(t, sns.EndpointsID),
+						ErrorCheck:               acctest.ErrorCheck(t, names.SNSServiceID),
 						ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-						CheckDestroy:             testAccCheckPlatformApplicationDestroy(ctx),
+						CheckDestroy:             testAccCheckPlatformApplicationDestroy(ctx, t),
 						Steps: []resource.TestStep{
 							{
 								Config: testAccPlatformApplicationConfig_basicAttribute(name, platform, tc.AttributeKey, tc.AttributeValue),
 								Check: resource.ComposeTestCheckFunc(
-									testAccCheckPlatformApplicationExists(ctx, resourceName),
+									testAccCheckPlatformApplicationExists(ctx, t, resourceName),
 									resource.TestCheckResourceAttr(resourceName, tc.AttributeKey, tc.AttributeValue),
 								),
 							},
 							{
 								Config: testAccPlatformApplicationConfig_basicAttribute(name, platform, tc.AttributeKey, tc.AttributeValueUpdate),
 								Check: resource.ComposeTestCheckFunc(
-									testAccCheckPlatformApplicationExists(ctx, resourceName),
+									testAccCheckPlatformApplicationExists(ctx, t, resourceName),
 									resource.TestCheckResourceAttr(resourceName, tc.AttributeKey, tc.AttributeValueUpdate),
 								),
 							},
@@ -425,20 +417,24 @@ func TestAccSNSPlatformApplication_basicApnsWithTokenCredentials(t *testing.T) {
 	updatedApplePlatformBundleId := "com.bundle2.name2"
 
 	for _, platform := range platforms { //nolint:paralleltest
-		name := fmt.Sprintf("tf-acc-%d", sdkacctest.RandInt())
+		if platform.Name == "GCM" {
+			continue
+		}
+
+		name := fmt.Sprintf("tf-acc-%d", acctest.RandInt(t))
 
 		t.Run(platform.Name, func(*testing.T) {
-			resource.ParallelTest(t, resource.TestCase{
+			acctest.ParallelTest(ctx, t, resource.TestCase{
 				PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-				ErrorCheck:               acctest.ErrorCheck(t, sns.EndpointsID),
+				ErrorCheck:               acctest.ErrorCheck(t, names.SNSServiceID),
 				ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-				CheckDestroy:             testAccCheckPlatformApplicationDestroy(ctx),
+				CheckDestroy:             testAccCheckPlatformApplicationDestroy(ctx, t),
 				Steps: []resource.TestStep{
 					{
 						Config: testAccPlatformApplicationConfig_basicApnsWithTokenCredentials(name, platform, applePlatformTeamId, applePlatformBundleId),
 						Check: resource.ComposeTestCheckFunc(
-							testAccCheckPlatformApplicationExists(ctx, resourceName),
-							resource.TestCheckResourceAttr(resourceName, "name", name),
+							testAccCheckPlatformApplicationExists(ctx, t, resourceName),
+							resource.TestCheckResourceAttr(resourceName, names.AttrName, name),
 							resource.TestCheckResourceAttr(resourceName, "platform", platform.Name),
 							resource.TestCheckResourceAttrSet(resourceName, "platform_credential"),
 							resource.TestCheckResourceAttrSet(resourceName, "platform_principal"),
@@ -449,7 +445,7 @@ func TestAccSNSPlatformApplication_basicApnsWithTokenCredentials(t *testing.T) {
 					{
 						Config: testAccPlatformApplicationConfig_basicApnsWithTokenCredentials(name, platform, updatedApplePlatformTeamId, updatedApplePlatformBundleId),
 						Check: resource.ComposeTestCheckFunc(
-							testAccCheckPlatformApplicationExists(ctx, resourceName),
+							testAccCheckPlatformApplicationExists(ctx, t, resourceName),
 							resource.TestCheckResourceAttr(resourceName, "apple_platform_team_id", updatedApplePlatformTeamId),
 							resource.TestCheckResourceAttr(resourceName, "apple_platform_bundle_id", updatedApplePlatformBundleId),
 						),
@@ -466,18 +462,14 @@ func TestAccSNSPlatformApplication_basicApnsWithTokenCredentials(t *testing.T) {
 	}
 }
 
-func testAccCheckPlatformApplicationExists(ctx context.Context, n string) resource.TestCheckFunc {
+func testAccCheckPlatformApplicationExists(ctx context.Context, t *testing.T, n string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		rs, ok := s.RootModule().Resources[n]
 		if !ok {
 			return fmt.Errorf("Not found: %s", n)
 		}
 
-		if rs.Primary.ID == "" {
-			return fmt.Errorf("No SNS Platform Application ID is set")
-		}
-
-		conn := acctest.Provider.Meta().(*conns.AWSClient).SNSConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).SNSClient(ctx)
 
 		_, err := tfsns.FindPlatformApplicationAttributesByARN(ctx, conn, rs.Primary.ID)
 
@@ -485,9 +477,9 @@ func testAccCheckPlatformApplicationExists(ctx context.Context, n string) resour
 	}
 }
 
-func testAccCheckPlatformApplicationDestroy(ctx context.Context) resource.TestCheckFunc {
+func testAccCheckPlatformApplicationDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		conn := acctest.Provider.Meta().(*conns.AWSClient).SNSConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).SNSClient(ctx)
 
 		for _, rs := range s.RootModule().Resources {
 			if rs.Type != "aws_sns_platform_application" {
@@ -496,7 +488,7 @@ func testAccCheckPlatformApplicationDestroy(ctx context.Context) resource.TestCh
 
 			_, err := tfsns.FindPlatformApplicationAttributesByARN(ctx, conn, rs.Primary.ID)
 
-			if tfresource.NotFound(err) {
+			if retry.NotFound(err) {
 				continue
 			}
 
@@ -603,18 +595,18 @@ func testAccPlatformApplicationConfig_basic(name string, platform *testAccPlatfo
 	if platform.Principal == "" {
 		return fmt.Sprintf(`
 resource "aws_sns_platform_application" "test" {
-  name                = "%s"
-  platform            = "%s"
-  platform_credential = %s
+  name                = %[1]q
+  platform            = %[2]q
+  platform_credential = %[3]s
 }
 `, name, platform.Name, platform.Credential)
 	}
 	return fmt.Sprintf(`
 resource "aws_sns_platform_application" "test" {
-  name                = "%s"
-  platform            = "%s"
-  platform_credential = %s
-  platform_principal  = %s
+  name                = %[1]q
+  platform            = %[2]q
+  platform_credential = %[3]s
+  platform_principal  = %[4]s
 }
 `, name, platform.Name, platform.Credential, platform.Principal)
 }
@@ -623,20 +615,20 @@ func testAccPlatformApplicationConfig_basicAttribute(name string, platform *test
 	if platform.Principal == "" {
 		return fmt.Sprintf(`
 resource "aws_sns_platform_application" "test" {
-  name                = "%s"
-  platform            = "%s"
-  platform_credential = %s
-  %s                  = "%s"
+  name                = %[1]q
+  platform            = %[2]q
+  platform_credential = %[3]s
+  %[4]s               = %[5]q
 }
 `, name, platform.Name, platform.Credential, attributeKey, attributeValue)
 	}
 	return fmt.Sprintf(`
 resource "aws_sns_platform_application" "test" {
-  name                = "%s"
-  platform            = "%s"
-  platform_credential = %s
-  platform_principal  = %s
-  %s                  = "%s"
+  name                = %[1]q
+  platform            = %[2]q
+  platform_credential = %[3]s
+  platform_principal  = %[4]s
+  %[5]s               = %[6]q
 }
 `, name, platform.Name, platform.Credential, platform.Principal, attributeKey, attributeValue)
 }
@@ -644,12 +636,12 @@ resource "aws_sns_platform_application" "test" {
 func testAccPlatformApplicationConfig_basicApnsWithTokenCredentials(name string, platform *testAccPlatformApplicationPlatform, applePlatformTeamId string, applePlatformBundleId string) string {
 	return fmt.Sprintf(`
 resource "aws_sns_platform_application" "test" {
-  name                     = "%s"
-  platform                 = "%s"
-  platform_credential      = %s
-  platform_principal       = %s
-  apple_platform_team_id   = "%s"
-  apple_platform_bundle_id = "%s"
+  name                     = %[1]q
+  platform                 = %[2]q
+  platform_credential      = %[3]s
+  platform_principal       = %[4]s
+  apple_platform_team_id   = %[5]q
+  apple_platform_bundle_id = %[6]q
 }
 `, name, platform.Name, platform.Credential, platform.Principal, applePlatformTeamId, applePlatformBundleId)
 }

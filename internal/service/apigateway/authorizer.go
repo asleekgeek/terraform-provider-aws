@@ -1,126 +1,136 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package apigateway
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/aws/arn"
-	"github.com/aws/aws-sdk-go/service/apigateway"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/apigateway"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/apigateway/types"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	tfcty "github.com/hashicorp/terraform-provider-aws/internal/cty"
+	"github.com/hashicorp/terraform-provider-aws/internal/enum"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
 	"github.com/hashicorp/terraform-provider-aws/internal/flex"
+	"github.com/hashicorp/terraform-provider-aws/internal/framework"
+	fwtypes "github.com/hashicorp/terraform-provider-aws/internal/framework/types"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
 	"github.com/hashicorp/terraform-provider-aws/internal/verify"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-const DefaultAuthorizerTTL = 300
+const defaultAuthorizerTTL = 300
 
-// @SDKResource("aws_api_gateway_authorizer")
-func ResourceAuthorizer() *schema.Resource {
+// @SDKResource("aws_api_gateway_authorizer", name="Authorizer")
+func resourceAuthorizer() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceAuthorizerCreate,
 		ReadWithoutTimeout:   resourceAuthorizerRead,
 		UpdateWithoutTimeout: resourceAuthorizerUpdate,
 		DeleteWithoutTimeout: resourceAuthorizerDelete,
-		CustomizeDiff:        resourceAuthorizerCustomizeDiff,
+
+		CustomizeDiff: resourceAuthorizerCustomizeDiff,
 
 		Importer: &schema.ResourceImporter{
-			StateContext: func(ctx context.Context, d *schema.ResourceData, meta interface{}) ([]*schema.ResourceData, error) {
+			StateContext: func(ctx context.Context, d *schema.ResourceData, meta any) ([]*schema.ResourceData, error) {
 				idParts := strings.Split(d.Id(), "/")
 				if len(idParts) != 2 || idParts[0] == "" || idParts[1] == "" {
 					return nil, fmt.Errorf("Unexpected format of ID (%q), expected REST-API-ID/AUTHORIZER-ID", d.Id())
 				}
 				restAPIId := idParts[0]
 				authorizerId := idParts[1]
-				d.Set("rest_api_id", restAPIId)
+				d.Set(attrRestAPIID, restAPIId)
 				d.SetId(authorizerId)
 				return []*schema.ResourceData{d}, nil
 			},
 		},
 
-		Schema: map[string]*schema.Schema{
-			"arn": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"authorizer_credentials": {
-				Type:         schema.TypeString,
-				Optional:     true,
-				ValidateFunc: verify.ValidARN,
-			},
-			"authorizer_result_ttl_in_seconds": {
-				Type:         schema.TypeInt,
-				Optional:     true,
-				ValidateFunc: validation.IntBetween(0, 3600),
-				Default:      DefaultAuthorizerTTL,
-			},
-			"authorizer_uri": {
-				Type:     schema.TypeString,
-				Optional: true, // authorizer_uri is required for authorizer TOKEN/REQUEST
-			},
-			"identity_source": {
-				Type:     schema.TypeString,
-				Optional: true,
-				Default:  "method.request.header.Authorization",
-			},
-			"identity_validation_expression": {
-				Type:     schema.TypeString,
-				Optional: true,
-			},
-			"name": {
-				Type:     schema.TypeString,
-				Required: true,
-			},
-			"provider_arns": {
-				Type:     schema.TypeSet,
-				Optional: true, // provider_arns is required for authorizer COGNITO_USER_POOLS.
-				Elem: &schema.Schema{
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				names.AttrARN: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				"authorizer_credentials": {
 					Type:         schema.TypeString,
+					Optional:     true,
 					ValidateFunc: verify.ValidARN,
 				},
-			},
-			"rest_api_id": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-			"type": {
-				Type:         schema.TypeString,
-				Optional:     true,
-				Default:      apigateway.AuthorizerTypeToken,
-				ValidateFunc: validation.StringInSlice(apigateway.AuthorizerType_Values(), false),
-			},
+				"authorizer_result_ttl_in_seconds": {
+					Type:         schema.TypeInt,
+					Optional:     true,
+					ValidateFunc: validation.IntBetween(0, 3600),
+					Default:      defaultAuthorizerTTL,
+				},
+				"authorizer_uri": {
+					Type:     schema.TypeString,
+					Optional: true, // authorizer_uri is required for authorizer TOKEN/REQUEST
+				},
+				"identity_source": {
+					Type:     schema.TypeString,
+					Optional: true,
+					Default:  "method.request.header.Authorization",
+				},
+				"identity_validation_expression": {
+					Type:     schema.TypeString,
+					Optional: true,
+				},
+				names.AttrName: {
+					Type:     schema.TypeString,
+					Required: true,
+				},
+				"provider_arns": {
+					Type:     schema.TypeSet,
+					Optional: true, // provider_arns is required for authorizer COGNITO_USER_POOLS.
+					Elem: &schema.Schema{
+						Type:         schema.TypeString,
+						ValidateFunc: verify.ValidARN,
+					},
+				},
+				attrRestAPIID: {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+				names.AttrType: {
+					Type:             schema.TypeString,
+					Optional:         true,
+					Default:          awstypes.AuthorizerTypeToken,
+					ValidateDiagFunc: enum.Validate[awstypes.AuthorizerType](),
+				},
+			}
 		},
 	}
 }
 
-func resourceAuthorizerCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceAuthorizerCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).APIGatewayConn(ctx)
+	conn := meta.(*conns.AWSClient).APIGatewayClient(ctx)
 
-	if err := validateAuthorizerType(d); err != nil {
-		return sdkdiag.AppendErrorf(diags, "creating API Gateway Authorizer: %s", err)
-	}
-
-	var postCreateOps []*apigateway.PatchOperation
-	name := d.Get("name").(string)
-	input := &apigateway.CreateAuthorizerInput{
+	var postCreateOps []awstypes.PatchOperation
+	name := d.Get(names.AttrName).(string)
+	input := apigateway.CreateAuthorizerInput{
 		IdentitySource:               aws.String(d.Get("identity_source").(string)),
 		Name:                         aws.String(name),
-		RestApiId:                    aws.String(d.Get("rest_api_id").(string)),
-		Type:                         aws.String(d.Get("type").(string)),
-		AuthorizerResultTtlInSeconds: aws.Int64(int64(d.Get("authorizer_result_ttl_in_seconds").(int))),
+		RestApiId:                    aws.String(d.Get(attrRestAPIID).(string)),
+		Type:                         awstypes.AuthorizerType(d.Get(names.AttrType).(string)),
+		AuthorizerResultTtlInSeconds: aws.Int32(int32(d.Get("authorizer_result_ttl_in_seconds").(int))),
 	}
 
 	if v, ok := d.GetOk("authorizer_uri"); ok {
@@ -132,11 +142,11 @@ func resourceAuthorizerCreate(ctx context.Context, d *schema.ResourceData, meta 
 		// regardless of authorizer Type, the API ignores this setting if the authorizer
 		// is of Type "COGNITO_USER_POOLS"; thus, a PatchOperation is used as an alternative.
 		// Reference: https://github.com/hashicorp/terraform-provider-aws/issues/16613
-		if aws.StringValue(input.Type) != apigateway.AuthorizerTypeCognitoUserPools {
+		if input.Type != awstypes.AuthorizerTypeCognitoUserPools {
 			input.AuthorizerCredentials = aws.String(v.(string))
 		} else {
-			postCreateOps = append(postCreateOps, &apigateway.PatchOperation{
-				Op:    aws.String(apigateway.OpReplace),
+			postCreateOps = append(postCreateOps, awstypes.PatchOperation{
+				Op:    awstypes.OpReplace,
 				Path:  aws.String("/authorizerCredentials"),
 				Value: aws.String(v.(string)),
 			})
@@ -148,25 +158,25 @@ func resourceAuthorizerCreate(ctx context.Context, d *schema.ResourceData, meta 
 	}
 
 	if v, ok := d.GetOk("provider_arns"); ok {
-		input.ProviderARNs = flex.ExpandStringSet(v.(*schema.Set))
+		input.ProviderARNs = flex.ExpandStringValueSet(v.(*schema.Set))
 	}
 
-	output, err := conn.CreateAuthorizerWithContext(ctx, input)
+	output, err := conn.CreateAuthorizer(ctx, &input)
 
 	if err != nil {
 		return sdkdiag.AppendErrorf(diags, "creating API Gateway Authorizer (%s): %s", name, err)
 	}
 
-	d.SetId(aws.StringValue(output.Id))
+	d.SetId(aws.ToString(output.Id))
 
 	if postCreateOps != nil {
-		input := &apigateway.UpdateAuthorizerInput{
+		input := apigateway.UpdateAuthorizerInput{
 			AuthorizerId:    aws.String(d.Id()),
 			PatchOperations: postCreateOps,
 			RestApiId:       input.RestApiId,
 		}
 
-		_, err := conn.UpdateAuthorizerWithContext(ctx, input)
+		_, err := conn.UpdateAuthorizer(ctx, &input)
 
 		if err != nil {
 			return sdkdiag.AppendErrorf(diags, "updating API Gateway Authorizer (%s): %s", d.Id(), err)
@@ -176,14 +186,15 @@ func resourceAuthorizerCreate(ctx context.Context, d *schema.ResourceData, meta 
 	return append(diags, resourceAuthorizerRead(ctx, d, meta)...)
 }
 
-func resourceAuthorizerRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceAuthorizerRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).APIGatewayConn(ctx)
+	c := meta.(*conns.AWSClient)
+	conn := c.APIGatewayClient(ctx)
 
-	apiID := d.Get("rest_api_id").(string)
-	authorizer, err := FindAuthorizerByTwoPartKey(ctx, conn, d.Id(), apiID)
+	apiID := d.Get(attrRestAPIID).(string)
+	authorizer, err := findAuthorizerByTwoPartKey(ctx, conn, d.Id(), apiID)
 
-	if !d.IsNewResource() && tfresource.NotFound(err) {
+	if !d.IsNewResource() && retry.NotFound(err) {
 		log.Printf("[WARN] API Gateway Authorizer (%s) not found, removing from state", d.Id())
 		d.SetId("")
 		return diags
@@ -193,74 +204,74 @@ func resourceAuthorizerRead(ctx context.Context, d *schema.ResourceData, meta in
 		return sdkdiag.AppendErrorf(diags, "reading API Gateway Authorizer (%s): %s", d.Id(), err)
 	}
 
-	d.Set("arn", authorizerARN(meta.(*conns.AWSClient), apiID, d.Id()))
+	d.Set(names.AttrARN, authorizerARN(ctx, c, apiID, d.Id()))
 	d.Set("authorizer_credentials", authorizer.AuthorizerCredentials)
 	if authorizer.AuthorizerResultTtlInSeconds != nil { // nosemgrep:ci.helper-schema-ResourceData-Set-extraneous-nil-check
 		d.Set("authorizer_result_ttl_in_seconds", authorizer.AuthorizerResultTtlInSeconds)
 	} else {
-		d.Set("authorizer_result_ttl_in_seconds", DefaultAuthorizerTTL)
+		d.Set("authorizer_result_ttl_in_seconds", defaultAuthorizerTTL)
 	}
 	d.Set("authorizer_uri", authorizer.AuthorizerUri)
 	d.Set("identity_source", authorizer.IdentitySource)
 	d.Set("identity_validation_expression", authorizer.IdentityValidationExpression)
-	d.Set("name", authorizer.Name)
-	d.Set("provider_arns", aws.StringValueSlice(authorizer.ProviderARNs))
-	d.Set("type", authorizer.Type)
+	d.Set(names.AttrName, authorizer.Name)
+	d.Set("provider_arns", authorizer.ProviderARNs)
+	d.Set(names.AttrType, authorizer.Type)
 
 	return diags
 }
 
-func resourceAuthorizerUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceAuthorizerUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).APIGatewayConn(ctx)
+	conn := meta.(*conns.AWSClient).APIGatewayClient(ctx)
 
-	operations := make([]*apigateway.PatchOperation, 0)
+	operations := make([]awstypes.PatchOperation, 0)
 
 	if d.HasChange("authorizer_uri") {
-		operations = append(operations, &apigateway.PatchOperation{
-			Op:    aws.String(apigateway.OpReplace),
+		operations = append(operations, awstypes.PatchOperation{
+			Op:    awstypes.OpReplace,
 			Path:  aws.String("/authorizerUri"),
 			Value: aws.String(d.Get("authorizer_uri").(string)),
 		})
 	}
 	if d.HasChange("identity_source") {
-		operations = append(operations, &apigateway.PatchOperation{
-			Op:    aws.String(apigateway.OpReplace),
+		operations = append(operations, awstypes.PatchOperation{
+			Op:    awstypes.OpReplace,
 			Path:  aws.String("/identitySource"),
 			Value: aws.String(d.Get("identity_source").(string)),
 		})
 	}
-	if d.HasChange("name") {
-		operations = append(operations, &apigateway.PatchOperation{
-			Op:    aws.String(apigateway.OpReplace),
+	if d.HasChange(names.AttrName) {
+		operations = append(operations, awstypes.PatchOperation{
+			Op:    awstypes.OpReplace,
 			Path:  aws.String("/name"),
-			Value: aws.String(d.Get("name").(string)),
+			Value: aws.String(d.Get(names.AttrName).(string)),
 		})
 	}
-	if d.HasChange("type") {
-		operations = append(operations, &apigateway.PatchOperation{
-			Op:    aws.String(apigateway.OpReplace),
+	if d.HasChange(names.AttrType) {
+		operations = append(operations, awstypes.PatchOperation{
+			Op:    awstypes.OpReplace,
 			Path:  aws.String("/type"),
-			Value: aws.String(d.Get("type").(string)),
+			Value: aws.String(d.Get(names.AttrType).(string)),
 		})
 	}
 	if d.HasChange("authorizer_credentials") {
-		operations = append(operations, &apigateway.PatchOperation{
-			Op:    aws.String(apigateway.OpReplace),
+		operations = append(operations, awstypes.PatchOperation{
+			Op:    awstypes.OpReplace,
 			Path:  aws.String("/authorizerCredentials"),
 			Value: aws.String(d.Get("authorizer_credentials").(string)),
 		})
 	}
 	if d.HasChange("authorizer_result_ttl_in_seconds") {
-		operations = append(operations, &apigateway.PatchOperation{
-			Op:    aws.String(apigateway.OpReplace),
+		operations = append(operations, awstypes.PatchOperation{
+			Op:    awstypes.OpReplace,
 			Path:  aws.String("/authorizerResultTtlInSeconds"),
-			Value: aws.String(fmt.Sprintf("%d", d.Get("authorizer_result_ttl_in_seconds").(int))),
+			Value: aws.String(strconv.Itoa(d.Get("authorizer_result_ttl_in_seconds").(int))),
 		})
 	}
 	if d.HasChange("identity_validation_expression") {
-		operations = append(operations, &apigateway.PatchOperation{
-			Op:    aws.String(apigateway.OpReplace),
+		operations = append(operations, awstypes.PatchOperation{
+			Op:    awstypes.OpReplace,
 			Path:  aws.String("/identityValidationExpression"),
 			Value: aws.String(d.Get("identity_validation_expression").(string)),
 		})
@@ -272,29 +283,29 @@ func resourceAuthorizerUpdate(ctx context.Context, d *schema.ResourceData, meta 
 		// providerARNs can't be empty, so add first and then remove
 		additionList := ns.Difference(os)
 		for _, v := range additionList.List() {
-			operations = append(operations, &apigateway.PatchOperation{
-				Op:    aws.String(apigateway.OpAdd),
+			operations = append(operations, awstypes.PatchOperation{
+				Op:    awstypes.OpAdd,
 				Path:  aws.String("/providerARNs"),
 				Value: aws.String(v.(string)),
 			})
 		}
 		removalList := os.Difference(ns)
 		for _, v := range removalList.List() {
-			operations = append(operations, &apigateway.PatchOperation{
-				Op:    aws.String(apigateway.OpRemove),
+			operations = append(operations, awstypes.PatchOperation{
+				Op:    awstypes.OpRemove,
 				Path:  aws.String("/providerARNs"),
 				Value: aws.String(v.(string)),
 			})
 		}
 	}
 
-	input := &apigateway.UpdateAuthorizerInput{
+	input := apigateway.UpdateAuthorizerInput{
 		AuthorizerId:    aws.String(d.Id()),
 		PatchOperations: operations,
-		RestApiId:       aws.String(d.Get("rest_api_id").(string)),
+		RestApiId:       aws.String(d.Get(attrRestAPIID).(string)),
 	}
 
-	_, err := conn.UpdateAuthorizerWithContext(ctx, input)
+	_, err := conn.UpdateAuthorizer(ctx, &input)
 
 	if err != nil {
 		return sdkdiag.AppendErrorf(diags, "updating API Gateway Authorizer (%s): %s", d.Id(), err)
@@ -303,52 +314,70 @@ func resourceAuthorizerUpdate(ctx context.Context, d *schema.ResourceData, meta 
 	return append(diags, resourceAuthorizerRead(ctx, d, meta)...)
 }
 
-func resourceAuthorizerDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceAuthorizerDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
-	conn := meta.(*conns.AWSClient).APIGatewayConn(ctx)
+	conn := meta.(*conns.AWSClient).APIGatewayClient(ctx)
 
 	log.Printf("[INFO] Deleting API Gateway Authorizer: %s", d.Id())
-	_, err := conn.DeleteAuthorizerWithContext(ctx, &apigateway.DeleteAuthorizerInput{
+	input := apigateway.DeleteAuthorizerInput{
 		AuthorizerId: aws.String(d.Id()),
-		RestApiId:    aws.String(d.Get("rest_api_id").(string)),
-	})
+		RestApiId:    aws.String(d.Get(attrRestAPIID).(string)),
+	}
+	_, err := conn.DeleteAuthorizer(ctx, &input)
+
+	// TODO: Figure out a way to delete the method that depends on the authorizer first
+	// otherwise the authorizer will be dangling until the API is deleted.
+	if errs.IsA[*awstypes.ConflictException](err) || errs.IsA[*awstypes.NotFoundException](err) {
+		return diags
+	}
 
 	if err != nil {
-		// XXX: Figure out a way to delete the method that depends on the authorizer first
-		// otherwise the authorizer will be dangling until the API is deleted
-		if !strings.Contains(err.Error(), apigateway.ErrCodeConflictException) {
-			return sdkdiag.AppendErrorf(diags, "deleting API Gateway Authorizer failed: %s", err)
-		}
+		return sdkdiag.AppendErrorf(diags, "deleting API Gateway Authorizer (%s): %s", d.Id(), err)
 	}
 
 	return diags
 }
 
-func resourceAuthorizerCustomizeDiff(_ context.Context, diff *schema.ResourceDiff, v interface{}) error {
+func resourceAuthorizerCustomizeDiff(ctx context.Context, diff *schema.ResourceDiff, v any) error {
+	var plan authorizerResourceModel
+	if err := tfcty.ToFramework(ctx, diff.GetRawPlan(), &plan); err != nil {
+		return fmt.Errorf("RawPlan to framework model: %w", err)
+	}
+	if plan.Type.IsUnknown() {
+		return nil
+	}
+
+	// RawPlan contains no schema defaults in CustomizeDiff.
+	authType := cmp.Or(plan.Type.ValueEnum(), awstypes.AuthorizerTypeToken)
+
 	// switch type between COGNITO_USER_POOLS and TOKEN/REQUEST will create new resource.
-	if diff.HasChange("type") {
-		o, n := diff.GetChange("type")
-		if o.(string) == apigateway.AuthorizerTypeCognitoUserPools || n.(string) == apigateway.AuthorizerTypeCognitoUserPools {
-			if err := diff.ForceNew("type"); err != nil {
+	if rawState := diff.GetRawState(); !rawState.IsNull() { // RawState is null on Create.
+		var state authorizerResourceModel
+		if err := tfcty.ToFramework(ctx, rawState, &state); err != nil {
+			return fmt.Errorf("RawState to framework model: %w", err)
+		}
+
+		if o, n := state.Type.ValueEnum(), authType; o != n && (o == awstypes.AuthorizerTypeCognitoUserPools || n == awstypes.AuthorizerTypeCognitoUserPools) {
+			if err := diff.ForceNew(names.AttrType); err != nil {
 				return err
 			}
 		}
 	}
 
-	return nil
-}
+	var config authorizerResourceModel
+	if err := tfcty.ToFramework(ctx, diff.GetRawConfig(), &config); err != nil {
+		return fmt.Errorf("RawConfig to framework model: %w", err)
+	}
 
-func validateAuthorizerType(d *schema.ResourceData) error {
-	authType := d.Get("type").(string)
-	// authorizer_uri is required for authorizer TOKEN/REQUEST
-	if authType == apigateway.AuthorizerTypeRequest || authType == apigateway.AuthorizerTypeToken {
-		if v, ok := d.GetOk("authorizer_uri"); !ok || v.(string) == "" {
+	switch authType {
+	case awstypes.AuthorizerTypeRequest, awstypes.AuthorizerTypeToken:
+		// authorizer_uri is required for authorizer TOKEN/REQUEST.
+		if authorizerURI := config.AuthorizerURI; !authorizerURI.IsUnknown() && (authorizerURI.IsNull() || authorizerURI.ValueString() == "") {
 			return fmt.Errorf("authorizer_uri must be set non-empty when authorizer type is %s", authType)
 		}
-	}
-	// provider_arns is required for authorizer COGNITO_USER_POOLS.
-	if authType == apigateway.AuthorizerTypeCognitoUserPools {
-		if v, ok := d.GetOk("provider_arns"); !ok || v.(*schema.Set).Len() == 0 {
+	case awstypes.AuthorizerTypeCognitoUserPools:
+		// provider_arns is required for authorizer COGNITO_USER_POOLS.
+		if providerARNs := config.ProviderARNs; !providerARNs.IsUnknown() && providerARNs.Length(basetypes.CollectionLengthOptions{UnhandledNullAsZero: true}) == 0 {
 			return fmt.Errorf("provider_arns must be set non-empty when authorizer type is %s", authType)
 		}
 	}
@@ -356,18 +385,21 @@ func validateAuthorizerType(d *schema.ResourceData) error {
 	return nil
 }
 
-func FindAuthorizerByTwoPartKey(ctx context.Context, conn *apigateway.APIGateway, authorizerID, apiID string) (*apigateway.Authorizer, error) {
-	input := &apigateway.GetAuthorizerInput{
+func findAuthorizerByTwoPartKey(ctx context.Context, conn *apigateway.Client, authorizerID, apiID string) (*apigateway.GetAuthorizerOutput, error) {
+	input := apigateway.GetAuthorizerInput{
 		AuthorizerId: aws.String(authorizerID),
 		RestApiId:    aws.String(apiID),
 	}
 
-	output, err := conn.GetAuthorizerWithContext(ctx, input)
+	return findAuthorizer(ctx, conn, &input)
+}
 
-	if tfawserr.ErrCodeEquals(err, apigateway.ErrCodeNotFoundException) {
+func findAuthorizer(ctx context.Context, conn *apigateway.Client, input *apigateway.GetAuthorizerInput) (*apigateway.GetAuthorizerOutput, error) {
+	output, err := conn.GetAuthorizer(ctx, input)
+
+	if errs.IsA[*awstypes.NotFoundException](err) {
 		return nil, &retry.NotFoundError{
-			LastError:   err,
-			LastRequest: input,
+			LastError: err,
 		}
 	}
 
@@ -376,17 +408,26 @@ func FindAuthorizerByTwoPartKey(ctx context.Context, conn *apigateway.APIGateway
 	}
 
 	if output == nil {
-		return nil, tfresource.NewEmptyResultError(input)
+		return nil, tfresource.NewEmptyResultError()
 	}
 
 	return output, nil
 }
 
-func authorizerARN(c *conns.AWSClient, apiID, authorizerID string) string {
-	return arn.ARN{
-		Partition: c.Partition,
-		Service:   "apigateway",
-		Region:    c.Region,
-		Resource:  fmt.Sprintf("/restapis/%s/authorizers/%s", apiID, authorizerID),
-	}.String()
+func authorizerARN(ctx context.Context, c *conns.AWSClient, apiID, authorizerID string) string {
+	return c.RegionalARNNoAccount(ctx, "apigateway", fmt.Sprintf("/restapis/%s/authorizers/%s", apiID, authorizerID))
+}
+
+type authorizerResourceModel struct {
+	framework.WithRegionModel
+	ARN                          types.String                                `tfsdk:"arn"`
+	AuthorizerCredentials        fwtypes.ARN                                 `tfsdk:"authorizer_credentials"`
+	AuthorizerResultTTLInSeconds types.Int64                                 `tfsdk:"authorizer_result_ttl_in_seconds"`
+	AuthorizerURI                types.String                                `tfsdk:"authorizer_uri"`
+	IdentitySource               types.String                                `tfsdk:"identity_source"`
+	IdentityValidationExpression types.String                                `tfsdk:"identity_validation_expression"`
+	Name                         types.String                                `tfsdk:"name"`
+	ProviderARNs                 fwtypes.SetOfARN                            `tfsdk:"provider_arns"`
+	RestApiID                    types.String                                `tfsdk:"rest_api_id"`
+	Type                         fwtypes.StringEnum[awstypes.AuthorizerType] `tfsdk:"type"`
 }

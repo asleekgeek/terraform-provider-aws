@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package iam_test
@@ -13,9 +13,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/service/iam"
+	"github.com/YakDriver/regexache"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
+	"github.com/hashicorp/terraform-provider-aws/names"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -62,11 +63,16 @@ func pemEncode(b []byte, block string) (string, error) {
 }
 
 func init() {
-	acctest.RegisterServiceErrorCheckFunc(iam.EndpointsID, testAccErrorCheckSkip)
+	acctest.RegisterServiceErrorCheckFunc(names.IAMServiceID, testAccErrorCheckSkip)
 }
 
 func testAccErrorCheckSkip(t *testing.T) resource.ErrorCheckFunc {
-	return acctest.ErrorCheckSkipMessagesContaining(t,
-		"no identity-based policy allows the iam:SetSecurityTokenServicePreferences action",
+	return acctest.ErrorCheckSequence(
+		acctest.ErrorCheckSkipMessagesContaining(t,
+			"no identity-based policy allows the iam:SetSecurityTokenServicePreferences action",
+		),
+		acctest.ErrorCheckSkipMessagesMatches(t,
+			regexache.MustCompile(`not authorized to perform: iam:CreateOpenIDConnectProvider.+(with an explicit deny|no identity-based policy allows)`),
+		),
 	)
 }

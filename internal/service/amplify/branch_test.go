@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package amplify_test
@@ -10,53 +10,54 @@ import (
 	"testing"
 
 	"github.com/YakDriver/regexache"
-	"github.com/aws/aws-sdk-go/service/amplify"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
+	"github.com/aws/aws-sdk-go-v2/service/amplify/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tfamplify "github.com/hashicorp/terraform-provider-aws/internal/service/amplify"
-	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func testAccBranch_basic(t *testing.T) {
 	ctx := acctest.Context(t)
-	var branch amplify.Branch
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	var branch types.Branch
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_amplify_branch.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheck(t) },
-		ErrorCheck:               acctest.ErrorCheck(t, amplify.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.AmplifyServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckBranchDestroy(ctx),
+		CheckDestroy:             testAccCheckBranchDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBranchConfig_name(rName),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckBranchExists(ctx, resourceName, &branch),
-					acctest.MatchResourceAttrRegionalARN(resourceName, "arn", "amplify", regexache.MustCompile(`apps/.+/branches/.+`)),
+					testAccCheckBranchExists(ctx, t, resourceName, &branch),
+					acctest.MatchResourceAttrRegionalARN(ctx, resourceName, names.AttrARN, "amplify", regexache.MustCompile(`apps/.+/branches/.+`)),
 					resource.TestCheckResourceAttr(resourceName, "associated_resources.#", "0"),
 					resource.TestCheckResourceAttr(resourceName, "backend_environment_arn", ""),
 					resource.TestCheckResourceAttr(resourceName, "basic_auth_credentials", ""),
 					resource.TestCheckResourceAttr(resourceName, "branch_name", rName),
 					resource.TestCheckResourceAttr(resourceName, "custom_domains.#", "0"),
-					resource.TestCheckResourceAttr(resourceName, "description", ""),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDescription, ""),
 					resource.TestCheckResourceAttr(resourceName, "destination_branch", ""),
-					resource.TestCheckResourceAttr(resourceName, "display_name", rName),
-					resource.TestCheckResourceAttr(resourceName, "enable_auto_build", "true"),
-					resource.TestCheckResourceAttr(resourceName, "enable_basic_auth", "false"),
-					resource.TestCheckResourceAttr(resourceName, "enable_notification", "false"),
-					resource.TestCheckResourceAttr(resourceName, "enable_performance_mode", "false"),
-					resource.TestCheckResourceAttr(resourceName, "enable_pull_request_preview", "false"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDisplayName, rName),
+					resource.TestCheckResourceAttr(resourceName, "enable_auto_build", acctest.CtTrue),
+					resource.TestCheckResourceAttr(resourceName, "enable_basic_auth", acctest.CtFalse),
+					resource.TestCheckResourceAttr(resourceName, "enable_notification", acctest.CtFalse),
+					resource.TestCheckResourceAttr(resourceName, "enable_performance_mode", acctest.CtFalse),
+					resource.TestCheckResourceAttr(resourceName, "enable_pull_request_preview", acctest.CtFalse),
+					resource.TestCheckResourceAttr(resourceName, "enable_skew_protection", acctest.CtFalse),
 					resource.TestCheckResourceAttr(resourceName, "environment_variables.%", "0"),
 					resource.TestCheckResourceAttr(resourceName, "framework", ""),
 					resource.TestCheckResourceAttr(resourceName, "pull_request_environment_name", ""),
 					resource.TestCheckResourceAttr(resourceName, "source_branch", ""),
-					resource.TestCheckResourceAttr(resourceName, "stage", "NONE"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrStage, "NONE"),
 					resource.TestCheckResourceAttr(resourceName, "ttl", "5"),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "0"),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsPercent, "0"),
 				),
 			},
 			{
@@ -70,69 +71,31 @@ func testAccBranch_basic(t *testing.T) {
 
 func testAccBranch_disappears(t *testing.T) {
 	ctx := acctest.Context(t)
-	var branch amplify.Branch
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	var branch types.Branch
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_amplify_branch.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheck(t) },
-		ErrorCheck:               acctest.ErrorCheck(t, amplify.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.AmplifyServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckBranchDestroy(ctx),
+		CheckDestroy:             testAccCheckBranchDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBranchConfig_name(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckBranchExists(ctx, resourceName, &branch),
-					acctest.CheckResourceDisappears(ctx, acctest.Provider, tfamplify.ResourceBranch(), resourceName),
+					testAccCheckBranchExists(ctx, t, resourceName, &branch),
+					acctest.CheckSDKResourceDisappears(ctx, t, tfamplify.ResourceBranch(), resourceName),
 				),
 				ExpectNonEmptyPlan: true,
-			},
-		},
-	})
-}
-
-func testAccBranch_tags(t *testing.T) {
-	ctx := acctest.Context(t)
-	var branch amplify.Branch
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	resourceName := "aws_amplify_branch.test"
-
-	resource.Test(t, resource.TestCase{
-		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheck(t) },
-		ErrorCheck:               acctest.ErrorCheck(t, amplify.EndpointsID),
-		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckBranchDestroy(ctx),
-		Steps: []resource.TestStep{
-			{
-				Config: testAccBranchConfig_tags1(rName, "key1", "value1"),
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckBranchExists(ctx, resourceName, &branch),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "1"),
-					resource.TestCheckResourceAttr(resourceName, "tags.key1", "value1"),
-				),
-			},
-			{
-				ResourceName:      resourceName,
-				ImportState:       true,
-				ImportStateVerify: true,
-			},
-			{
-				Config: testAccBranchConfig_tags2(rName, "key1", "value1updated", "key2", "value2"),
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckBranchExists(ctx, resourceName, &branch),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "2"),
-					resource.TestCheckResourceAttr(resourceName, "tags.key1", "value1updated"),
-					resource.TestCheckResourceAttr(resourceName, "tags.key2", "value2"),
-				),
-			},
-			{
-				Config: testAccBranchConfig_tags1(rName, "key2", "value2"),
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckBranchExists(ctx, resourceName, &branch),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "1"),
-					resource.TestCheckResourceAttr(resourceName, "tags.key2", "value2"),
-				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
 			},
 		},
 	})
@@ -140,25 +103,25 @@ func testAccBranch_tags(t *testing.T) {
 
 func testAccBranch_BasicAuthCredentials(t *testing.T) {
 	ctx := acctest.Context(t)
-	var branch amplify.Branch
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	var branch types.Branch
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_amplify_branch.test"
 
 	credentials1 := base64.StdEncoding.EncodeToString([]byte("username1:password1"))
 	credentials2 := base64.StdEncoding.EncodeToString([]byte("username2:password2"))
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheck(t) },
-		ErrorCheck:               acctest.ErrorCheck(t, amplify.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.AmplifyServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckBranchDestroy(ctx),
+		CheckDestroy:             testAccCheckBranchDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBranchConfig_basicAuthCredentials(rName, credentials1),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckBranchExists(ctx, resourceName, &branch),
+					testAccCheckBranchExists(ctx, t, resourceName, &branch),
 					resource.TestCheckResourceAttr(resourceName, "basic_auth_credentials", credentials1),
-					resource.TestCheckResourceAttr(resourceName, "enable_basic_auth", "true"),
+					resource.TestCheckResourceAttr(resourceName, "enable_basic_auth", acctest.CtTrue),
 				),
 			},
 			{
@@ -169,18 +132,18 @@ func testAccBranch_BasicAuthCredentials(t *testing.T) {
 			{
 				Config: testAccBranchConfig_basicAuthCredentials(rName, credentials2),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckBranchExists(ctx, resourceName, &branch),
+					testAccCheckBranchExists(ctx, t, resourceName, &branch),
 					resource.TestCheckResourceAttr(resourceName, "basic_auth_credentials", credentials2),
-					resource.TestCheckResourceAttr(resourceName, "enable_basic_auth", "true"),
+					resource.TestCheckResourceAttr(resourceName, "enable_basic_auth", acctest.CtTrue),
 				),
 			},
 			{
 				Config: testAccBranchConfig_name(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckBranchExists(ctx, resourceName, &branch),
+					testAccCheckBranchExists(ctx, t, resourceName, &branch),
 					// Clearing basic_auth_credentials not reflected in API.
 					// resource.TestCheckResourceAttr(resourceName, "basic_auth_credentials", ""),
-					resource.TestCheckResourceAttr(resourceName, "enable_basic_auth", "false"),
+					resource.TestCheckResourceAttr(resourceName, "enable_basic_auth", acctest.CtFalse),
 				),
 			},
 		},
@@ -189,20 +152,20 @@ func testAccBranch_BasicAuthCredentials(t *testing.T) {
 
 func testAccBranch_EnvironmentVariables(t *testing.T) {
 	ctx := acctest.Context(t)
-	var branch amplify.Branch
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	var branch types.Branch
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_amplify_branch.test"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheck(t) },
-		ErrorCheck:               acctest.ErrorCheck(t, amplify.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.AmplifyServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckBranchDestroy(ctx),
+		CheckDestroy:             testAccCheckBranchDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBranchConfig_environmentVariables(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckBranchExists(ctx, resourceName, &branch),
+					testAccCheckBranchExists(ctx, t, resourceName, &branch),
 					resource.TestCheckResourceAttr(resourceName, "environment_variables.%", "1"),
 					resource.TestCheckResourceAttr(resourceName, "environment_variables.ENVVAR1", "1"),
 				),
@@ -215,7 +178,7 @@ func testAccBranch_EnvironmentVariables(t *testing.T) {
 			{
 				Config: testAccBranchConfig_environmentVariablesUpdated(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckBranchExists(ctx, resourceName, &branch),
+					testAccCheckBranchExists(ctx, t, resourceName, &branch),
 					resource.TestCheckResourceAttr(resourceName, "environment_variables.%", "2"),
 					resource.TestCheckResourceAttr(resourceName, "environment_variables.ENVVAR1", "2"),
 					resource.TestCheckResourceAttr(resourceName, "environment_variables.ENVVAR2", "2"),
@@ -224,7 +187,7 @@ func testAccBranch_EnvironmentVariables(t *testing.T) {
 			{
 				Config: testAccBranchConfig_name(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckBranchExists(ctx, resourceName, &branch),
+					testAccCheckBranchExists(ctx, t, resourceName, &branch),
 					resource.TestCheckResourceAttr(resourceName, "environment_variables.%", "0"),
 				),
 			},
@@ -234,33 +197,34 @@ func testAccBranch_EnvironmentVariables(t *testing.T) {
 
 func testAccBranch_OptionalArguments(t *testing.T) {
 	ctx := acctest.Context(t)
-	var branch amplify.Branch
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	environmentName := sdkacctest.RandStringFromCharSet(9, sdkacctest.CharSetAlpha)
+	var branch types.Branch
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
+	environmentName := acctest.RandStringFromCharSet(t, 9, acctest.CharSetAlpha)
 	resourceName := "aws_amplify_branch.test"
 	backendEnvironment1ResourceName := "aws_amplify_backend_environment.test1"
 	backendEnvironment2ResourceName := "aws_amplify_backend_environment.test2"
 
-	resource.Test(t, resource.TestCase{
+	acctest.Test(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheck(t) },
-		ErrorCheck:               acctest.ErrorCheck(t, amplify.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.AmplifyServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckBranchDestroy(ctx),
+		CheckDestroy:             testAccCheckBranchDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccBranchConfig_optionalArguments(rName, environmentName),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckBranchExists(ctx, resourceName, &branch),
-					resource.TestCheckResourceAttrPair(resourceName, "backend_environment_arn", backendEnvironment1ResourceName, "arn"),
-					resource.TestCheckResourceAttr(resourceName, "description", "testdescription1"),
-					resource.TestCheckResourceAttr(resourceName, "display_name", "testdisplayname1"),
-					resource.TestCheckResourceAttr(resourceName, "enable_auto_build", "false"),
-					resource.TestCheckResourceAttr(resourceName, "enable_notification", "true"),
-					resource.TestCheckResourceAttr(resourceName, "enable_performance_mode", "true"),
-					resource.TestCheckResourceAttr(resourceName, "enable_pull_request_preview", "false"),
+					testAccCheckBranchExists(ctx, t, resourceName, &branch),
+					resource.TestCheckResourceAttrPair(resourceName, "backend_environment_arn", backendEnvironment1ResourceName, names.AttrARN),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDescription, "testdescription1"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDisplayName, "testdisplayname1"),
+					resource.TestCheckResourceAttr(resourceName, "enable_auto_build", acctest.CtFalse),
+					resource.TestCheckResourceAttr(resourceName, "enable_notification", acctest.CtTrue),
+					resource.TestCheckResourceAttr(resourceName, "enable_performance_mode", acctest.CtTrue),
+					resource.TestCheckResourceAttr(resourceName, "enable_pull_request_preview", acctest.CtFalse),
+					resource.TestCheckResourceAttr(resourceName, "enable_skew_protection", acctest.CtTrue),
 					resource.TestCheckResourceAttr(resourceName, "framework", "React"),
 					resource.TestCheckResourceAttr(resourceName, "pull_request_environment_name", "testpr1"),
-					resource.TestCheckResourceAttr(resourceName, "stage", "DEVELOPMENT"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrStage, "DEVELOPMENT"),
 					resource.TestCheckResourceAttr(resourceName, "ttl", "10"),
 				),
 			},
@@ -272,17 +236,17 @@ func testAccBranch_OptionalArguments(t *testing.T) {
 			{
 				Config: testAccBranchConfig_optionalArgumentsUpdated(rName, environmentName),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckBranchExists(ctx, resourceName, &branch),
-					resource.TestCheckResourceAttrPair(resourceName, "backend_environment_arn", backendEnvironment2ResourceName, "arn"),
-					resource.TestCheckResourceAttr(resourceName, "description", "testdescription2"),
-					resource.TestCheckResourceAttr(resourceName, "display_name", "testdisplayname2"),
-					resource.TestCheckResourceAttr(resourceName, "enable_auto_build", "true"),
-					resource.TestCheckResourceAttr(resourceName, "enable_notification", "false"),
-					resource.TestCheckResourceAttr(resourceName, "enable_performance_mode", "true"),
-					resource.TestCheckResourceAttr(resourceName, "enable_pull_request_preview", "true"),
+					testAccCheckBranchExists(ctx, t, resourceName, &branch),
+					resource.TestCheckResourceAttrPair(resourceName, "backend_environment_arn", backendEnvironment2ResourceName, names.AttrARN),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDescription, "testdescription2"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDisplayName, "testdisplayname2"),
+					resource.TestCheckResourceAttr(resourceName, "enable_auto_build", acctest.CtTrue),
+					resource.TestCheckResourceAttr(resourceName, "enable_notification", acctest.CtFalse),
+					resource.TestCheckResourceAttr(resourceName, "enable_performance_mode", acctest.CtFalse),
+					resource.TestCheckResourceAttr(resourceName, "enable_pull_request_preview", acctest.CtTrue),
 					resource.TestCheckResourceAttr(resourceName, "framework", "Angular"),
 					resource.TestCheckResourceAttr(resourceName, "pull_request_environment_name", "testpr2"),
-					resource.TestCheckResourceAttr(resourceName, "stage", "EXPERIMENTAL"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrStage, "EXPERIMENTAL"),
 					resource.TestCheckResourceAttr(resourceName, "ttl", "15"),
 				),
 			},
@@ -290,55 +254,39 @@ func testAccBranch_OptionalArguments(t *testing.T) {
 	})
 }
 
-func testAccCheckBranchExists(ctx context.Context, resourceName string, v *amplify.Branch) resource.TestCheckFunc {
+func testAccCheckBranchExists(ctx context.Context, t *testing.T, resourceName string, v *types.Branch) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		rs, ok := s.RootModule().Resources[resourceName]
 		if !ok {
 			return fmt.Errorf("Not found: %s", resourceName)
 		}
 
-		if rs.Primary.ID == "" {
-			return fmt.Errorf("No Amplify Branch ID is set")
-		}
+		conn := acctest.ProviderMeta(ctx, t).AmplifyClient(ctx)
 
-		appID, branchName, err := tfamplify.BranchParseResourceID(rs.Primary.ID)
+		output, err := tfamplify.FindBranchByTwoPartKey(ctx, conn, rs.Primary.Attributes["app_id"], rs.Primary.Attributes["branch_name"])
 
 		if err != nil {
 			return err
 		}
 
-		conn := acctest.Provider.Meta().(*conns.AWSClient).AmplifyConn(ctx)
-
-		branch, err := tfamplify.FindBranchByAppIDAndBranchName(ctx, conn, appID, branchName)
-
-		if err != nil {
-			return err
-		}
-
-		*v = *branch
+		*v = *output
 
 		return nil
 	}
 }
 
-func testAccCheckBranchDestroy(ctx context.Context) resource.TestCheckFunc {
+func testAccCheckBranchDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		conn := acctest.Provider.Meta().(*conns.AWSClient).AmplifyConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).AmplifyClient(ctx)
 
 		for _, rs := range s.RootModule().Resources {
 			if rs.Type != "aws_amplify_branch" {
 				continue
 			}
 
-			appID, branchName, err := tfamplify.BranchParseResourceID(rs.Primary.ID)
+			_, err := tfamplify.FindBranchByTwoPartKey(ctx, conn, rs.Primary.Attributes["app_id"], rs.Primary.Attributes["branch_name"])
 
-			if err != nil {
-				return err
-			}
-
-			_, err = tfamplify.FindBranchByAppIDAndBranchName(ctx, conn, appID, branchName)
-
-			if tfresource.NotFound(err) {
+			if retry.NotFound(err) {
 				continue
 			}
 
@@ -364,41 +312,6 @@ resource "aws_amplify_branch" "test" {
   branch_name = %[1]q
 }
 `, rName)
-}
-
-func testAccBranchConfig_tags1(rName, tagKey1, tagValue1 string) string {
-	return fmt.Sprintf(`
-resource "aws_amplify_app" "test" {
-  name = %[1]q
-}
-
-resource "aws_amplify_branch" "test" {
-  app_id      = aws_amplify_app.test.id
-  branch_name = %[1]q
-
-  tags = {
-    %[2]q = %[3]q
-  }
-}
-`, rName, tagKey1, tagValue1)
-}
-
-func testAccBranchConfig_tags2(rName, tagKey1, tagValue1, tagKey2, tagValue2 string) string {
-	return fmt.Sprintf(`
-resource "aws_amplify_app" "test" {
-  name = %[1]q
-}
-
-resource "aws_amplify_branch" "test" {
-  app_id      = aws_amplify_app.test.id
-  branch_name = %[1]q
-
-  tags = {
-    %[2]q = %[3]q
-    %[4]q = %[5]q
-  }
-}
-`, rName, tagKey1, tagValue1, tagKey2, tagValue2)
 }
 
 func testAccBranchConfig_basicAuthCredentials(rName, basicAuthCredentials string) string {
@@ -479,6 +392,7 @@ resource "aws_amplify_branch" "test" {
   enable_notification           = true
   enable_performance_mode       = true
   enable_pull_request_preview   = false
+  enable_skew_protection        = true
   framework                     = "React"
   pull_request_environment_name = "testpr1"
   stage                         = "DEVELOPMENT"
@@ -512,7 +426,7 @@ resource "aws_amplify_branch" "test" {
   display_name                  = "testdisplayname2"
   enable_auto_build             = true
   enable_notification           = false
-  enable_performance_mode       = true
+  enable_performance_mode       = false
   enable_pull_request_preview   = true
   framework                     = "Angular"
   pull_request_environment_name = "testpr2"

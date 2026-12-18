@@ -1,5 +1,7 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package lightsail
 
@@ -12,15 +14,15 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/lightsail"
 	"github.com/aws/aws-sdk-go-v2/service/lightsail/types"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	"github.com/hashicorp/terraform-provider-aws/internal/create"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
 	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-// @SDKResource("aws_lightsail_disk_attachment")
+// @SDKResource("aws_lightsail_disk_attachment", name="Disk Attachment")
 func ResourceDiskAttachment() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceDiskAttachmentCreate,
@@ -31,27 +33,31 @@ func ResourceDiskAttachment() *schema.Resource {
 			StateContext: schema.ImportStatePassthroughContext,
 		},
 
-		Schema: map[string]*schema.Schema{
-			"disk_name": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-			"instance_name": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-			"disk_path": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				"disk_name": {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+				"instance_name": {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+				"disk_path": {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+			}
 		},
 	}
 }
 
-func resourceDiskAttachmentCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceDiskAttachmentCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+
 	conn := meta.(*conns.AWSClient).LightsailClient(ctx)
 
 	in := lightsail.AttachDiskInput{
@@ -63,7 +69,7 @@ func resourceDiskAttachmentCreate(ctx context.Context, d *schema.ResourceData, m
 	out, err := conn.AttachDisk(ctx, &in)
 
 	if err != nil {
-		return create.DiagError(names.Lightsail, string(types.OperationTypeAttachDisk), ResDiskAttachment, d.Get("disk_name").(string), err)
+		return create.AppendDiagError(diags, names.Lightsail, string(types.OperationTypeAttachDisk), ResDiskAttachment, d.Get("disk_name").(string), err)
 	}
 
 	diag := expandOperations(ctx, conn, out.Operations, types.OperationTypeAttachDisk, ResDiskAttachment, d.Get("disk_name").(string))
@@ -80,32 +86,36 @@ func resourceDiskAttachmentCreate(ctx context.Context, d *schema.ResourceData, m
 
 	d.SetId(strings.Join(vars, ","))
 
-	return resourceDiskAttachmentRead(ctx, d, meta)
+	return append(diags, resourceDiskAttachmentRead(ctx, d, meta)...)
 }
 
-func resourceDiskAttachmentRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceDiskAttachmentRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+
 	conn := meta.(*conns.AWSClient).LightsailClient(ctx)
 
 	out, err := FindDiskAttachmentById(ctx, conn, d.Id())
 
-	if !d.IsNewResource() && tfresource.NotFound(err) {
+	if !d.IsNewResource() && retry.NotFound(err) {
 		create.LogNotFoundRemoveState(names.Lightsail, create.ErrActionReading, ResDiskAttachment, d.Id())
 		d.SetId("")
-		return nil
+		return diags
 	}
 
 	if err != nil {
-		return create.DiagError(names.Lightsail, create.ErrActionReading, ResDiskAttachment, d.Id(), err)
+		return create.AppendDiagError(diags, names.Lightsail, create.ErrActionReading, ResDiskAttachment, d.Id(), err)
 	}
 
 	d.Set("disk_name", out.Name)
 	d.Set("disk_path", out.Path)
 	d.Set("instance_name", out.AttachedTo)
 
-	return nil
+	return diags
 }
 
-func resourceDiskAttachmentDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceDiskAttachmentDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
+
 	conn := meta.(*conns.AWSClient).LightsailClient(ctx)
 
 	id_parts := strings.SplitN(d.Id(), ",", -1)
@@ -116,7 +126,7 @@ func resourceDiskAttachmentDelete(ctx context.Context, d *schema.ResourceData, m
 	iStateOut, err := waitInstanceState(ctx, conn, &iName)
 
 	if err != nil {
-		return create.DiagError(names.Lightsail, create.ErrActionReading, ResInstance, iName, errors.New("Error waiting for Instance to enter running or stopped state"))
+		return create.AppendDiagError(diags, names.Lightsail, create.ErrActionReading, ResInstance, iName, errors.New("Error waiting for Instance to enter running or stopped state"))
 	}
 
 	if aws.ToString(iStateOut.State.Name) == "running" {
@@ -125,7 +135,7 @@ func resourceDiskAttachmentDelete(ctx context.Context, d *schema.ResourceData, m
 		})
 
 		if err != nil {
-			return create.DiagError(names.Lightsail, string(types.OperationTypeStopInstance), ResInstance, iName, err)
+			return create.AppendDiagError(diags, names.Lightsail, string(types.OperationTypeStopInstance), ResInstance, iName, err)
 		}
 
 		diag := expandOperations(ctx, conn, stopOut.Operations, types.OperationTypeStopInstance, ResInstance, iName)
@@ -140,7 +150,7 @@ func resourceDiskAttachmentDelete(ctx context.Context, d *schema.ResourceData, m
 	})
 
 	if err != nil {
-		return create.DiagError(names.Lightsail, string(types.OperationTypeDetachDisk), ResDiskAttachment, d.Get("disk_name").(string), err)
+		return create.AppendDiagError(diags, names.Lightsail, string(types.OperationTypeDetachDisk), ResDiskAttachment, d.Get("disk_name").(string), err)
 	}
 
 	diag := expandOperations(ctx, conn, out.Operations, types.OperationTypeDetachDisk, ResDiskAttachment, d.Get("disk_name").(string))
@@ -152,7 +162,7 @@ func resourceDiskAttachmentDelete(ctx context.Context, d *schema.ResourceData, m
 	iStateOut, err = waitInstanceState(ctx, conn, &iName)
 
 	if err != nil {
-		return create.DiagError(names.Lightsail, create.ErrActionReading, ResInstance, iName, errors.New("Error waiting for Instance to enter running or stopped state"))
+		return create.AppendDiagError(diags, names.Lightsail, create.ErrActionReading, ResInstance, iName, errors.New("Error waiting for Instance to enter running or stopped state"))
 	}
 
 	if aws.ToString(iStateOut.State.Name) != "running" {
@@ -161,7 +171,7 @@ func resourceDiskAttachmentDelete(ctx context.Context, d *schema.ResourceData, m
 		})
 
 		if err != nil {
-			return create.DiagError(names.Lightsail, string(types.OperationTypeStartInstance), ResInstance, iName, err)
+			return create.AppendDiagError(diags, names.Lightsail, string(types.OperationTypeStartInstance), ResInstance, iName, err)
 		}
 
 		diag := expandOperations(ctx, conn, startOut.Operations, types.OperationTypeStartInstance, ResInstance, iName)
@@ -171,7 +181,7 @@ func resourceDiskAttachmentDelete(ctx context.Context, d *schema.ResourceData, m
 		}
 	}
 
-	return nil
+	return diags
 }
 
 func FindDiskAttachmentById(ctx context.Context, conn *lightsail.Client, id string) (*types.Disk, error) {
@@ -192,8 +202,7 @@ func FindDiskAttachmentById(ctx context.Context, conn *lightsail.Client, id stri
 
 	if IsANotFoundError(err) {
 		return nil, &retry.NotFoundError{
-			LastError:   err,
-			LastRequest: in,
+			LastError: err,
 		}
 	}
 
@@ -204,7 +213,7 @@ func FindDiskAttachmentById(ctx context.Context, conn *lightsail.Client, id stri
 	disk := out.Disk
 
 	if disk == nil || !aws.ToBool(disk.IsAttached) || aws.ToString(disk.Name) != dName || aws.ToString(disk.AttachedTo) != iName {
-		return nil, tfresource.NewEmptyResultError(in)
+		return nil, tfresource.NewEmptyResultError()
 	}
 
 	return out.Disk, nil

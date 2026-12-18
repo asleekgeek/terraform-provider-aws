@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package codebuild_test
@@ -8,34 +8,34 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/YakDriver/regexache"
-	"github.com/aws/aws-sdk-go/service/codebuild"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
+	"github.com/aws/aws-sdk-go-v2/service/codebuild"
+	"github.com/aws/aws-sdk-go-v2/service/codebuild/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tfcodebuild "github.com/hashicorp/terraform-provider-aws/internal/service/codebuild"
-	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccCodeBuildSourceCredential_basic(t *testing.T) {
 	ctx := acctest.Context(t)
-	var sourceCredentialsInfo codebuild.SourceCredentialsInfo
-	token := sdkacctest.RandomWithPrefix("token")
+	var sourceCredentialsInfo types.SourceCredentialsInfo
+	token := acctest.RandomWithPrefix(t, "token")
 	resourceName := "aws_codebuild_source_credential.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, codebuild.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CodeBuildServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckSourceCredentialDestroy(ctx),
+		CheckDestroy:             testAccCheckSourceCredentialDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSourceCredentialConfig_basic("PERSONAL_ACCESS_TOKEN", "GITHUB", token),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckSourceCredentialExists(ctx, resourceName, &sourceCredentialsInfo),
-					acctest.MatchResourceAttrRegionalARN(resourceName, "arn", "codebuild", regexache.MustCompile(`token/github`)),
+					testAccCheckSourceCredentialExists(ctx, t, resourceName, &sourceCredentialsInfo),
+					acctest.CheckResourceAttrRegionalARN(ctx, resourceName, names.AttrARN, "codebuild", "token/github"),
 					resource.TestCheckResourceAttr(resourceName, "server_type", "GITHUB"),
 					resource.TestCheckResourceAttr(resourceName, "auth_type", "PERSONAL_ACCESS_TOKEN"),
 				),
@@ -43,8 +43,8 @@ func TestAccCodeBuildSourceCredential_basic(t *testing.T) {
 			{
 				Config: testAccSourceCredentialConfig_basic("PERSONAL_ACCESS_TOKEN", "GITHUB_ENTERPRISE", token),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckSourceCredentialExists(ctx, resourceName, &sourceCredentialsInfo),
-					acctest.MatchResourceAttrRegionalARN(resourceName, "arn", "codebuild", regexache.MustCompile(`token/github_enterprise`)),
+					testAccCheckSourceCredentialExists(ctx, t, resourceName, &sourceCredentialsInfo),
+					acctest.CheckResourceAttrRegionalARN(ctx, resourceName, names.AttrARN, "codebuild", "token/github_enterprise"),
 					resource.TestCheckResourceAttr(resourceName, "server_type", "GITHUB_ENTERPRISE"),
 					resource.TestCheckResourceAttr(resourceName, "auth_type", "PERSONAL_ACCESS_TOKEN"),
 				),
@@ -53,7 +53,7 @@ func TestAccCodeBuildSourceCredential_basic(t *testing.T) {
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"token", "user_name"},
+				ImportStateVerifyIgnore: []string{"token", names.AttrUserName},
 			},
 		},
 	})
@@ -61,22 +61,22 @@ func TestAccCodeBuildSourceCredential_basic(t *testing.T) {
 
 func TestAccCodeBuildSourceCredential_basicAuth(t *testing.T) {
 	ctx := acctest.Context(t)
-	var sourceCredentialsInfo codebuild.SourceCredentialsInfo
-	token := sdkacctest.RandomWithPrefix("token")
+	var sourceCredentialsInfo types.SourceCredentialsInfo
+	token := acctest.RandomWithPrefix(t, "token")
 	resourceName := "aws_codebuild_source_credential.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, codebuild.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CodeBuildServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckSourceCredentialDestroy(ctx),
+		CheckDestroy:             testAccCheckSourceCredentialDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSourceCredentialConfig_basicAuth(token, "user1"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckSourceCredentialExists(ctx, resourceName, &sourceCredentialsInfo),
-					acctest.MatchResourceAttrRegionalARN(resourceName, "arn", "codebuild", regexache.MustCompile(`token/bitbucket`)),
-					resource.TestCheckResourceAttr(resourceName, "user_name", "user1"),
+					testAccCheckSourceCredentialExists(ctx, t, resourceName, &sourceCredentialsInfo),
+					acctest.CheckResourceAttrRegionalARN(ctx, resourceName, names.AttrARN, "codebuild", "token/bitbucket"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrUserName, "user1"),
 					resource.TestCheckResourceAttr(resourceName, "server_type", "BITBUCKET"),
 					resource.TestCheckResourceAttr(resourceName, "auth_type", "BASIC_AUTH"),
 				),
@@ -84,15 +84,15 @@ func TestAccCodeBuildSourceCredential_basicAuth(t *testing.T) {
 			{
 				Config: testAccSourceCredentialConfig_basicAuth(token, "user2"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckSourceCredentialExists(ctx, resourceName, &sourceCredentialsInfo),
-					resource.TestCheckResourceAttr(resourceName, "user_name", "user2"),
+					testAccCheckSourceCredentialExists(ctx, t, resourceName, &sourceCredentialsInfo),
+					resource.TestCheckResourceAttr(resourceName, names.AttrUserName, "user2"),
 				),
 			},
 			{
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"token", "user_name"},
+				ImportStateVerifyIgnore: []string{"token", names.AttrUserName},
 			},
 		},
 	})
@@ -100,41 +100,73 @@ func TestAccCodeBuildSourceCredential_basicAuth(t *testing.T) {
 
 func TestAccCodeBuildSourceCredential_disappears(t *testing.T) {
 	ctx := acctest.Context(t)
-	var sourceCredentialsInfo codebuild.SourceCredentialsInfo
-	token := sdkacctest.RandomWithPrefix("token")
+	var sourceCredentialsInfo types.SourceCredentialsInfo
+	token := acctest.RandomWithPrefix(t, "token")
 	resourceName := "aws_codebuild_source_credential.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t); testAccPreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, codebuild.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CodeBuildServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckSourceCredentialDestroy(ctx),
+		CheckDestroy:             testAccCheckSourceCredentialDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccSourceCredentialConfig_basic("PERSONAL_ACCESS_TOKEN", "GITHUB_ENTERPRISE", token),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckSourceCredentialExists(ctx, resourceName, &sourceCredentialsInfo),
-					acctest.CheckResourceDisappears(ctx, acctest.Provider, tfcodebuild.ResourceSourceCredential(), resourceName),
-					acctest.CheckResourceDisappears(ctx, acctest.Provider, tfcodebuild.ResourceSourceCredential(), resourceName),
+					testAccCheckSourceCredentialExists(ctx, t, resourceName, &sourceCredentialsInfo),
+					acctest.CheckSDKResourceDisappears(ctx, t, tfcodebuild.ResourceSourceCredential(), resourceName),
 				),
 				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
 			},
 		},
 	})
 }
 
-func testAccCheckSourceCredentialDestroy(ctx context.Context) resource.TestCheckFunc {
+func testAccPreCheckSourceCredentialsForServerType(ctx context.Context, t *testing.T, serverType types.ServerType) {
+	conn := acctest.ProviderMeta(ctx, t).CodeBuildClient(ctx)
+
+	input := codebuild.ListSourceCredentialsInput{}
+	output, err := tfcodebuild.FindSourceCredentials(ctx, conn, &input, func(v *types.SourceCredentialsInfo) bool {
+		return v.ServerType == serverType
+	})
+
+	if acctest.PreCheckSkipError(err) {
+		t.Skipf("skipping acceptance testing: %s", err)
+	}
+
+	if err != nil {
+		t.Fatalf("unexpected PreCheck error: %s", err)
+	}
+
+	if len(output) == 0 {
+		t.Skipf("skipping acceptance testing: Source Credentials (%s) not found", serverType)
+	}
+}
+
+func testAccPreCheckSourceCredentialsForServerTypeGithub(ctx context.Context, t *testing.T) {
+	testAccPreCheckSourceCredentialsForServerType(ctx, t, types.ServerTypeGithub)
+}
+
+func testAccCheckSourceCredentialDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		conn := acctest.Provider.Meta().(*conns.AWSClient).CodeBuildConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).CodeBuildClient(ctx)
 
 		for _, rs := range s.RootModule().Resources {
 			if rs.Type != "aws_codebuild_source_credential" {
 				continue
 			}
 
-			_, err := tfcodebuild.FindSourceCredentialByARN(ctx, conn, rs.Primary.ID)
+			_, err := tfcodebuild.FindSourceCredentialsByARN(ctx, conn, rs.Primary.ID)
 
-			if tfresource.NotFound(err) {
+			if retry.NotFound(err) {
 				continue
 			}
 
@@ -144,29 +176,27 @@ func testAccCheckSourceCredentialDestroy(ctx context.Context) resource.TestCheck
 
 			return fmt.Errorf("CodeBuild Source Credential %s still exists", rs.Primary.ID)
 		}
+
 		return nil
 	}
 }
 
-func testAccCheckSourceCredentialExists(ctx context.Context, name string, sourceCredential *codebuild.SourceCredentialsInfo) resource.TestCheckFunc {
+func testAccCheckSourceCredentialExists(ctx context.Context, t *testing.T, n string, v *types.SourceCredentialsInfo) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		rs, ok := s.RootModule().Resources[name]
+		rs, ok := s.RootModule().Resources[n]
 		if !ok {
-			return fmt.Errorf("Not found: %s", name)
+			return fmt.Errorf("Not found: %s", n)
 		}
 
-		conn := acctest.Provider.Meta().(*conns.AWSClient).CodeBuildConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).CodeBuildClient(ctx)
 
-		output, err := tfcodebuild.FindSourceCredentialByARN(ctx, conn, rs.Primary.ID)
+		output, err := tfcodebuild.FindSourceCredentialsByARN(ctx, conn, rs.Primary.ID)
+
 		if err != nil {
 			return err
 		}
 
-		if output == nil {
-			return fmt.Errorf("CodeBuild Source Credential (%s) not found", rs.Primary.ID)
-		}
-
-		*sourceCredential = *output
+		*v = *output
 
 		return nil
 	}

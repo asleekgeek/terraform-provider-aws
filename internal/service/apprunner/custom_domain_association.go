@@ -1,25 +1,36 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package apprunner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"strings"
+	"time"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/apprunner"
-	"github.com/hashicorp/aws-sdk-go-base/v2/awsv1shim/v2/tfawserr"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/apprunner"
+	"github.com/aws/aws-sdk-go-v2/service/apprunner/types"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
+	lazyvalidation "github.com/hashicorp/terraform-provider-aws/internal/sdkv2/validation/lazy"
+	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
 	"github.com/hashicorp/terraform-provider-aws/internal/verify"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-// @SDKResource("aws_apprunner_custom_domain_association")
-func ResourceCustomDomainAssociation() *schema.Resource {
+// @SDKResource("aws_apprunner_custom_domain_association", name="Custom Domain Association")
+func resourceCustomDomainAssociation() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceCustomDomainAssociationCreate,
 		ReadWithoutTimeout:   resourceCustomDomainAssociationRead,
@@ -29,183 +40,338 @@ func ResourceCustomDomainAssociation() *schema.Resource {
 			StateContext: schema.ImportStatePassthroughContext,
 		},
 
-		Schema: map[string]*schema.Schema{
-			"certificate_validation_records": {
-				Type:     schema.TypeSet,
-				Computed: true,
-				Elem: &schema.Resource{
-					Schema: map[string]*schema.Schema{
-						"name": {
-							Type:     schema.TypeString,
-							Computed: true,
-						},
-						"status": {
-							Type:     schema.TypeString,
-							Computed: true,
-						},
-						"type": {
-							Type:     schema.TypeString,
-							Computed: true,
-						},
-						"value": {
-							Type:     schema.TypeString,
-							Computed: true,
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				"certificate_validation_records": {
+					Type:     schema.TypeSet,
+					Computed: true,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							names.AttrName: {
+								Type:     schema.TypeString,
+								Computed: true,
+							},
+							names.AttrStatus: {
+								Type:     schema.TypeString,
+								Computed: true,
+							},
+							names.AttrType: {
+								Type:     schema.TypeString,
+								Computed: true,
+							},
+							names.AttrValue: {
+								Type:     schema.TypeString,
+								Computed: true,
+							},
 						},
 					},
 				},
-			},
-			"dns_target": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
-			"domain_name": {
-				Type:         schema.TypeString,
-				Required:     true,
-				ForceNew:     true,
-				ValidateFunc: validation.StringLenBetween(1, 255),
-			},
-			"enable_www_subdomain": {
-				Type:     schema.TypeBool,
-				Optional: true,
-				Default:  true,
-				ForceNew: true,
-			},
-			"service_arn": {
-				Type:         schema.TypeString,
-				Required:     true,
-				ForceNew:     true,
-				ValidateFunc: verify.ValidARN,
-			},
-			"status": {
-				Type:     schema.TypeString,
-				Computed: true,
-			},
+				"dns_target": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+				names.AttrDomainName: {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+					ValidateFunc: validation.All(
+						validation.StringLenBetween(1, 255),
+						lazyvalidation.StringDoesNotMatch(`\.$`, "cannot end with a period"),
+					),
+				},
+				"enable_www_subdomain": {
+					Type:     schema.TypeBool,
+					Optional: true,
+					Default:  true,
+					ForceNew: true,
+				},
+				"service_arn": {
+					Type:         schema.TypeString,
+					Required:     true,
+					ForceNew:     true,
+					ValidateFunc: verify.ValidARN,
+				},
+				names.AttrStatus: {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
+			}
 		},
+
+		CustomizeDiff: validateCustomDomainAssociationCustomDiff,
 	}
 }
 
-func resourceCustomDomainAssociationCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).AppRunnerConn(ctx)
+func resourceCustomDomainAssociationCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
 
-	domainName := d.Get("domain_name").(string)
-	serviceArn := d.Get("service_arn").(string)
+	conn := meta.(*conns.AWSClient).AppRunnerClient(ctx)
 
+	domainName := d.Get(names.AttrDomainName).(string)
+	serviceARN := d.Get("service_arn").(string)
+	id := customDomainAssociationCreateResourceID(domainName, serviceARN)
 	input := &apprunner.AssociateCustomDomainInput{
 		DomainName:         aws.String(domainName),
 		EnableWWWSubdomain: aws.Bool(d.Get("enable_www_subdomain").(bool)),
-		ServiceArn:         aws.String(serviceArn),
+		ServiceArn:         aws.String(serviceARN),
 	}
 
-	output, err := conn.AssociateCustomDomainWithContext(ctx, input)
+	output, err := conn.AssociateCustomDomain(ctx, input)
 
 	if err != nil {
-		return diag.Errorf("associating App Runner Custom Domain (%s) for Service (%s): %s", domainName, serviceArn, err)
+		return sdkdiag.AppendErrorf(diags, "creating App Runner Custom Domain Association (%s): %s", id, err)
 	}
 
-	if output == nil {
-		return diag.Errorf("associating App Runner Custom Domain (%s) for Service (%s): empty output", domainName, serviceArn)
-	}
-
-	d.SetId(fmt.Sprintf("%s,%s", aws.StringValue(output.CustomDomain.DomainName), aws.StringValue(output.ServiceArn)))
+	d.SetId(id)
 	d.Set("dns_target", output.DNSTarget)
 
-	if err := WaitCustomDomainAssociationCreated(ctx, conn, domainName, serviceArn); err != nil {
-		return diag.Errorf("waiting for App Runner Custom Domain Association (%s) creation: %s", d.Id(), err)
+	if _, err := waitCustomDomainAssociationCreated(ctx, conn, domainName, serviceARN); err != nil {
+		return sdkdiag.AppendErrorf(diags, "waiting for App Runner Custom Domain Association (%s) create: %s", d.Id(), err)
 	}
 
-	return resourceCustomDomainAssociationRead(ctx, d, meta)
+	return append(diags, resourceCustomDomainAssociationRead(ctx, d, meta)...)
 }
 
-func resourceCustomDomainAssociationRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).AppRunnerConn(ctx)
+func resourceCustomDomainAssociationRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
 
-	domainName, serviceArn, err := CustomDomainAssociationParseID(d.Id())
+	conn := meta.(*conns.AWSClient).AppRunnerClient(ctx)
+
+	domainName, serviceArn, err := customDomainAssociationParseResourceID(d.Id())
+	if err != nil {
+		return sdkdiag.AppendFromErr(diags, err)
+	}
+
+	output, customDomain, err := findCustomDomainByTwoPartKey(ctx, conn, domainName, serviceArn)
+
+	if !d.IsNewResource() && retry.NotFound(err) {
+		log.Printf("[WARN] App Runner Custom Domain Association (%s) not found, removing from state", d.Id())
+		d.SetId("")
+		return diags
+	}
 
 	if err != nil {
-		return diag.FromErr(err)
-	}
-
-	customDomain, err := FindCustomDomain(ctx, conn, domainName, serviceArn)
-
-	if !d.IsNewResource() && tfawserr.ErrCodeEquals(err, apprunner.ErrCodeResourceNotFoundException) {
-		log.Printf("[WARN] App Runner Custom Domain Association (%s) not found, removing from state", d.Id())
-		d.SetId("")
-		return nil
-	}
-
-	if customDomain == nil {
-		if d.IsNewResource() {
-			return diag.Errorf("reading App Runner Custom Domain Association (%s): empty output after creation", d.Id())
-		}
-		log.Printf("[WARN] App Runner Custom Domain Association (%s) not found, removing from state", d.Id())
-		d.SetId("")
-		return nil
+		return sdkdiag.AppendErrorf(diags, "reading App Runner Custom Domain Association (%s): %s", d.Id(), err)
 	}
 
 	if err := d.Set("certificate_validation_records", flattenCustomDomainCertificateValidationRecords(customDomain.CertificateValidationRecords)); err != nil {
-		return diag.Errorf("setting certificate_validation_records: %s", err)
+		return sdkdiag.AppendErrorf(diags, "setting certificate_validation_records: %s", err)
 	}
 
-	d.Set("domain_name", customDomain.DomainName)
-	d.Set("enable_www_subdomain", customDomain.EnableWWWSubdomain)
-	d.Set("service_arn", serviceArn)
-	d.Set("status", customDomain.Status)
+	d.Set("dns_target", output.DNSTarget)
+	d.Set("service_arn", output.ServiceArn)
 
-	return nil
+	d.Set(names.AttrDomainName, customDomain.DomainName)
+	d.Set("enable_www_subdomain", customDomain.EnableWWWSubdomain)
+	d.Set(names.AttrStatus, customDomain.Status)
+
+	return diags
 }
 
-func resourceCustomDomainAssociationDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := meta.(*conns.AWSClient).AppRunnerConn(ctx)
+func resourceCustomDomainAssociationDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var diags diag.Diagnostics
 
-	domainName, serviceArn, err := CustomDomainAssociationParseID(d.Id())
+	conn := meta.(*conns.AWSClient).AppRunnerClient(ctx)
 
+	domainName, serviceARN, err := customDomainAssociationParseResourceID(d.Id())
 	if err != nil {
-		return diag.FromErr(err)
+		return sdkdiag.AppendFromErr(diags, err)
 	}
 
-	input := &apprunner.DisassociateCustomDomainInput{
+	log.Printf("[INFO] Deleting App Runner Custom Domain Association: %s", d.Id())
+	input := apprunner.DisassociateCustomDomainInput{
 		DomainName: aws.String(domainName),
-		ServiceArn: aws.String(serviceArn),
+		ServiceArn: aws.String(serviceARN),
 	}
+	_, err = conn.DisassociateCustomDomain(ctx, &input)
 
-	_, err = conn.DisassociateCustomDomainWithContext(ctx, input)
-
-	if tfawserr.ErrCodeEquals(err, apprunner.ErrCodeResourceNotFoundException) {
-		return nil
+	if errs.IsA[*types.ResourceNotFoundException](err) {
+		return diags
 	}
 
 	if err != nil {
-		return diag.Errorf("disassociating App Runner Custom Domain (%s) for Service (%s): %s", domainName, serviceArn, err)
+		return sdkdiag.AppendErrorf(diags, "deleting App Runner Custom Domain Association (%s): %s", d.Id(), err)
 	}
 
-	if err := WaitCustomDomainAssociationDeleted(ctx, conn, domainName, serviceArn); err != nil {
-		if tfawserr.ErrCodeEquals(err, apprunner.ErrCodeResourceNotFoundException) {
-			return nil
+	if _, err := waitCustomDomainAssociationDeleted(ctx, conn, domainName, serviceARN); err != nil {
+		return sdkdiag.AppendErrorf(diags, "waiting for App Runner Custom Domain Association (%s) delete: %s", d.Id(), err)
+	}
+
+	return diags
+}
+
+const customDomainAssociationIDSeparator = ","
+
+func customDomainAssociationCreateResourceID(domainName, serviceARN string) string {
+	parts := []string{domainName, serviceARN}
+	id := strings.Join(parts, customDomainAssociationIDSeparator)
+
+	return id
+}
+
+func customDomainAssociationParseResourceID(id string) (string, string, error) {
+	parts := strings.SplitN(id, customDomainAssociationIDSeparator, 2)
+
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", fmt.Errorf("unexpected format of ID (%[1]s), expected domain_name%[2]service_arn", id, customDomainAssociationIDSeparator)
+	}
+
+	return parts[0], parts[1], nil
+}
+
+func findCustomDomainByTwoPartKey(ctx context.Context, conn *apprunner.Client, domainName, serviceARN string) (*apprunner.DescribeCustomDomainsOutput, *types.CustomDomain, error) {
+	input := &apprunner.DescribeCustomDomainsInput{
+		ServiceArn: aws.String(serviceARN),
+	}
+
+	output := &apprunner.DescribeCustomDomainsOutput{}
+	var customDomains []types.CustomDomain
+
+	err := forEachCustomDomainPage(ctx, conn, input, func(page *apprunner.DescribeCustomDomainsOutput) {
+		output.CustomDomains = append(output.CustomDomains, page.CustomDomains...)
+		if output.DNSTarget == nil {
+			output.DNSTarget = page.DNSTarget
+		}
+		if output.ServiceArn == nil {
+			output.ServiceArn = page.ServiceArn
+		}
+		output.VpcDNSTargets = append(output.VpcDNSTargets, page.VpcDNSTargets...)
+
+		for _, customDomain := range page.CustomDomains {
+			if aws.ToString(customDomain.DomainName) == domainName {
+				customDomains = append(customDomains, customDomain)
+			}
+		}
+	})
+
+	if err != nil {
+		return nil, nil, err
+	}
+
+	customDomain, err := tfresource.AssertSingleValueResult(customDomains)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return output, customDomain, nil
+}
+
+func forEachCustomDomainPage(ctx context.Context, conn *apprunner.Client, input *apprunner.DescribeCustomDomainsInput, fn func(page *apprunner.DescribeCustomDomainsOutput)) error {
+	pages := apprunner.NewDescribeCustomDomainsPaginator(conn, input)
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+
+		if errs.IsA[*types.ResourceNotFoundException](err) {
+			return &retry.NotFoundError{
+				LastError: err,
+			}
 		}
 
-		return diag.Errorf("waiting for App Runner Custom Domain Association (%s) deletion: %s", d.Id(), err)
+		if err != nil {
+			return err
+		}
+
+		fn(page)
 	}
 
 	return nil
 }
 
-func flattenCustomDomainCertificateValidationRecords(records []*apprunner.CertificateValidationRecord) []interface{} {
-	var results []interface{}
+const (
+	customDomainAssociationStatusActive                          = "active"
+	customDomainAssociationStatusBindingCertificate              = "binding_certificate"
+	customDomainAssociationStatusCreating                        = "creating"
+	customDomainAssociationStatusDeleting                        = "deleting"
+	customDomainAssociationStatusPendingCertificateDNSValidation = "pending_certificate_dns_validation"
+)
+
+func statusCustomDomain(conn *apprunner.Client, domainName, serviceARN string) retry.StateRefreshFunc {
+	return func(ctx context.Context) (any, string, error) {
+		_, customDomain, err := findCustomDomainByTwoPartKey(ctx, conn, domainName, serviceARN)
+
+		if retry.NotFound(err) {
+			return nil, "", nil
+		}
+
+		if err != nil {
+			return nil, "", err
+		}
+
+		return customDomain, string(customDomain.Status), nil
+	}
+}
+
+func waitCustomDomainAssociationCreated(ctx context.Context, conn *apprunner.Client, domainName, serviceARN string) (*types.CustomDomain, error) {
+	const (
+		timeout = 5 * time.Minute
+	)
+	stateConf := &retry.StateChangeConf{
+		Pending: []string{customDomainAssociationStatusCreating},
+		Target:  []string{customDomainAssociationStatusPendingCertificateDNSValidation, customDomainAssociationStatusBindingCertificate},
+		Refresh: statusCustomDomain(conn, domainName, serviceARN),
+		Timeout: timeout,
+	}
+
+	outputRaw, err := stateConf.WaitForStateContext(ctx)
+
+	if output, ok := outputRaw.(*types.CustomDomain); ok {
+		return output, err
+	}
+
+	return nil, err
+}
+
+func waitCustomDomainAssociationDeleted(ctx context.Context, conn *apprunner.Client, domainName, serviceARN string) (*types.CustomDomain, error) {
+	const (
+		timeout = 5 * time.Minute
+	)
+	stateConf := &retry.StateChangeConf{
+		Pending: []string{customDomainAssociationStatusActive, customDomainAssociationStatusDeleting},
+		Target:  []string{},
+		Refresh: statusCustomDomain(conn, domainName, serviceARN),
+		Timeout: timeout,
+	}
+
+	outputRaw, err := stateConf.WaitForStateContext(ctx)
+
+	if output, ok := outputRaw.(*types.CustomDomain); ok {
+		return output, err
+	}
+
+	return nil, err
+}
+
+func flattenCustomDomainCertificateValidationRecords(records []types.CertificateValidationRecord) []any {
+	var results []any
 
 	for _, record := range records {
-		if record == nil {
-			continue
-		}
-
-		m := map[string]interface{}{
-			"name":   aws.StringValue(record.Name),
-			"status": aws.StringValue(record.Status),
-			"type":   aws.StringValue(record.Type),
-			"value":  aws.StringValue(record.Value),
+		m := map[string]any{
+			names.AttrName:   aws.ToString(record.Name),
+			names.AttrStatus: record.Status,
+			names.AttrType:   aws.ToString(record.Type),
+			names.AttrValue:  aws.ToString(record.Value),
 		}
 
 		results = append(results, m)
 	}
 
 	return results
+}
+
+func validateCustomDomainAssociationCustomDiff(_ context.Context, d *schema.ResourceDiff, _ any) error {
+	if !d.NewValueKnown(names.AttrDomainName) || !d.NewValueKnown("enable_www_subdomain") {
+		return nil
+	}
+
+	domainName := d.Get(names.AttrDomainName).(string)
+	if !strings.HasPrefix(domainName, "*.") {
+		return nil
+	}
+
+	enableWWW := d.Get("enable_www_subdomain").(bool)
+	if enableWWW {
+		return errors.New("enable_www_subdomain must be false for wildcard domains")
+	}
+
+	return nil
 }

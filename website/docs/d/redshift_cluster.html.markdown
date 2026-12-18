@@ -45,6 +45,7 @@ resource "aws_kinesis_firehose_delivery_stream" "example_stream" {
 
 This data source supports the following arguments:
 
+* `region` - (Optional) Region where this resource will be [managed](https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints). Defaults to the Region set in the [provider configuration](https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference).
 * `cluster_identifier` - (Required) Cluster identifier
 
 ## Attribute Reference
@@ -65,7 +66,7 @@ This data source exports the following attributes in addition to the arguments a
 * `cluster_revision_number` - The cluster revision number
 * `cluster_subnet_group_name` - The name of a cluster subnet group to be associated with this cluster
 * `cluster_type` - Cluster type
-* `cluster_namespace_arn` - The namespace Amazon Resource Name (ARN) of the cluster
+* `cluster_namespace_arn` - Namespace ARN of the cluster
 * `database_name` - Name of the default database in the cluster
 * `default_iam_role_arn` - The ARN for the IAM role that was set as default for the cluster when the cluster was created.
 * `elastic_ip` - Elastic IP of the cluster
@@ -76,6 +77,7 @@ This data source exports the following attributes in addition to the arguments a
 * `iam_roles` - IAM roles associated to the cluster
 * `kms_key_id` - KMS encryption key associated to the cluster
 * `master_username` - Username for the master DB user
+* `multi_az` - If the cluster is a Multi-AZ deployment
 * `node_type` - Cluster node type
 * `number_of_nodes` - Number of nodes in the cluster
 * `maintenance_track_name` - The name of the maintenance track for the restored cluster.
@@ -87,8 +89,8 @@ This data source exports the following attributes in addition to the arguments a
 * `log_destination_type` - The log destination type.
 * `log_exports` - Collection of exported log types. Log types include the connection log, user log and user activity log.
 * `tags` - Tags associated to the cluster
-* `vpc_id` - VPC Id associated with the cluster
-* `vpc_security_group_ids` - The VPC security group Ids associated with the cluster
+* `vpc_id` - VPC ID associated with the cluster
+* `vpc_security_group_ids` - The VPC security group IDs associated with the cluster
 
 Cluster nodes (for `cluster_nodes`) support the following attributes:
 

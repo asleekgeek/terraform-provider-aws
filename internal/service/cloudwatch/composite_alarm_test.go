@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package cloudwatch_test
@@ -9,41 +9,40 @@ import (
 	"testing"
 
 	"github.com/YakDriver/regexache"
-	"github.com/aws/aws-sdk-go/service/cloudwatch"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tfcloudwatch "github.com/hashicorp/terraform-provider-aws/internal/service/cloudwatch"
-	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
 func TestAccCloudWatchCompositeAlarm_basic(t *testing.T) {
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_cloudwatch_composite_alarm.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, cloudwatch.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CloudWatchServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx),
+		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccCompositeAlarmConfig_basic(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "actions_enabled", "true"),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, "actions_enabled", acctest.CtTrue),
 					resource.TestCheckResourceAttr(resourceName, "actions_suppressor.#", "0"),
 					resource.TestCheckResourceAttr(resourceName, "alarm_actions.#", "0"),
 					resource.TestCheckResourceAttr(resourceName, "alarm_description", ""),
 					resource.TestCheckResourceAttr(resourceName, "alarm_name", rName),
 					resource.TestCheckResourceAttr(resourceName, "alarm_rule", fmt.Sprintf("ALARM(%[1]s-0) OR ALARM(%[1]s-1)", rName)),
-					acctest.MatchResourceAttrRegionalARN(resourceName, "arn", "cloudwatch", regexache.MustCompile(`alarm:.+`)),
+					acctest.MatchResourceAttrRegionalARN(ctx, resourceName, names.AttrARN, "cloudwatch", regexache.MustCompile(`alarm:.+`)),
 					resource.TestCheckResourceAttr(resourceName, "insufficient_data_actions.#", "0"),
 					resource.TestCheckResourceAttr(resourceName, "ok_actions.#", "0"),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "0"),
+					resource.TestCheckResourceAttr(resourceName, acctest.CtTagsPercent, "0"),
 				),
 			},
 			{
@@ -57,67 +56,30 @@ func TestAccCloudWatchCompositeAlarm_basic(t *testing.T) {
 
 func TestAccCloudWatchCompositeAlarm_disappears(t *testing.T) {
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_cloudwatch_composite_alarm.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, cloudwatch.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CloudWatchServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx),
+		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccCompositeAlarmConfig_basic(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
-					acctest.CheckResourceDisappears(ctx, acctest.Provider, tfcloudwatch.ResourceCompositeAlarm(), resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
+					acctest.CheckSDKResourceDisappears(ctx, t, tfcloudwatch.ResourceCompositeAlarm(), resourceName),
 				),
 				ExpectNonEmptyPlan: true,
-			},
-		},
-	})
-}
-
-func TestAccCloudWatchCompositeAlarm_tags(t *testing.T) {
-	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
-	resourceName := "aws_cloudwatch_composite_alarm.test"
-
-	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, cloudwatch.EndpointsID),
-		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx),
-		Steps: []resource.TestStep{
-			{
-				Config: testAccCompositeAlarmConfig_tags1(rName, "key1", "value1"),
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "1"),
-					resource.TestCheckResourceAttr(resourceName, "tags.key1", "value1"),
-				),
-			},
-			{
-				ResourceName:      resourceName,
-				ImportState:       true,
-				ImportStateVerify: true,
-			},
-			{
-				Config: testAccCompositeAlarmConfig_tags2(rName, "key1", "value1updated", "key2", "value2"),
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "2"),
-					resource.TestCheckResourceAttr(resourceName, "tags.key1", "value1updated"),
-					resource.TestCheckResourceAttr(resourceName, "tags.key2", "value2"),
-				),
-			},
-			{
-				Config: testAccCompositeAlarmConfig_tags1(rName, "key2", "value2"),
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "tags.%", "1"),
-					resource.TestCheckResourceAttr(resourceName, "tags.key2", "value2"),
-				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
 			},
 		},
 	})
@@ -125,20 +87,20 @@ func TestAccCloudWatchCompositeAlarm_tags(t *testing.T) {
 
 func TestAccCloudWatchCompositeAlarm_actionsEnabled(t *testing.T) {
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_cloudwatch_composite_alarm.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, cloudwatch.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CloudWatchServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx),
+		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccCompositeAlarmConfig_actionsEnabled(rName, false),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "actions_enabled", "false"),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, "actions_enabled", acctest.CtFalse),
 				),
 			},
 			{
@@ -149,8 +111,8 @@ func TestAccCloudWatchCompositeAlarm_actionsEnabled(t *testing.T) {
 			{
 				Config: testAccCompositeAlarmConfig_actionsEnabled(rName, true),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "actions_enabled", "true"),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, "actions_enabled", acctest.CtTrue),
 				),
 			},
 		},
@@ -159,19 +121,19 @@ func TestAccCloudWatchCompositeAlarm_actionsEnabled(t *testing.T) {
 
 func TestAccCloudWatchCompositeAlarm_alarmActions(t *testing.T) {
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_cloudwatch_composite_alarm.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, cloudwatch.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CloudWatchServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx),
+		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccCompositeAlarmConfig_actions(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "alarm_actions.#", "2"),
 				),
 			},
@@ -183,14 +145,14 @@ func TestAccCloudWatchCompositeAlarm_alarmActions(t *testing.T) {
 			{
 				Config: testAccCompositeAlarmConfig_updateActions(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "alarm_actions.#", "1"),
 				),
 			},
 			{
 				Config: testAccCompositeAlarmConfig_basic(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "alarm_actions.#", "0"),
 				),
 			},
@@ -200,19 +162,19 @@ func TestAccCloudWatchCompositeAlarm_alarmActions(t *testing.T) {
 
 func TestAccCloudWatchCompositeAlarm_description(t *testing.T) {
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_cloudwatch_composite_alarm.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, cloudwatch.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CloudWatchServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx),
+		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccCompositeAlarmConfig_description(rName, "Test 1"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "alarm_description", "Test 1"),
 				),
 			},
@@ -224,7 +186,7 @@ func TestAccCloudWatchCompositeAlarm_description(t *testing.T) {
 			{
 				Config: testAccCompositeAlarmConfig_description(rName, "Test Updated"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "alarm_description", "Test Updated"),
 				),
 			},
@@ -234,25 +196,25 @@ func TestAccCloudWatchCompositeAlarm_description(t *testing.T) {
 
 func TestAccCloudWatchCompositeAlarm_updateAlarmRule(t *testing.T) {
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_cloudwatch_composite_alarm.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, cloudwatch.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CloudWatchServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx),
+		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccCompositeAlarmConfig_basic(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 				),
 			},
 			{
 				Config: testAccCompositeAlarmConfig_updateRule(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "alarm_rule", fmt.Sprintf("ALARM(%[1]s-0)", rName)),
 				),
 			},
@@ -267,19 +229,19 @@ func TestAccCloudWatchCompositeAlarm_updateAlarmRule(t *testing.T) {
 
 func TestAccCloudWatchCompositeAlarm_insufficientDataActions(t *testing.T) {
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_cloudwatch_composite_alarm.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, cloudwatch.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CloudWatchServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx),
+		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccCompositeAlarmConfig_insufficientDataActions(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "insufficient_data_actions.#", "2"),
 				),
 			},
@@ -291,14 +253,14 @@ func TestAccCloudWatchCompositeAlarm_insufficientDataActions(t *testing.T) {
 			{
 				Config: testAccCompositeAlarmConfig_updateInsufficientDataActions(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "insufficient_data_actions.#", "1"),
 				),
 			},
 			{
 				Config: testAccCompositeAlarmConfig_basic(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "insufficient_data_actions.#", "0"),
 				),
 			},
@@ -308,19 +270,19 @@ func TestAccCloudWatchCompositeAlarm_insufficientDataActions(t *testing.T) {
 
 func TestAccCloudWatchCompositeAlarm_okActions(t *testing.T) {
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_cloudwatch_composite_alarm.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, cloudwatch.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CloudWatchServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx),
+		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccCompositeAlarmConfig_okActions(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "ok_actions.#", "2"),
 				),
 			},
@@ -332,14 +294,14 @@ func TestAccCloudWatchCompositeAlarm_okActions(t *testing.T) {
 			{
 				Config: testAccCompositeAlarmConfig_updateOkActions(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "ok_actions.#", "1"),
 				),
 			},
 			{
 				Config: testAccCompositeAlarmConfig_basic(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "ok_actions.#", "0"),
 				),
 			},
@@ -354,19 +316,19 @@ func TestAccCloudWatchCompositeAlarm_okActions(t *testing.T) {
 
 func TestAccCloudWatchCompositeAlarm_allActions(t *testing.T) {
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_cloudwatch_composite_alarm.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, cloudwatch.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CloudWatchServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx),
+		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccCompositeAlarmConfig_allActions(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "alarm_actions.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "insufficient_data_actions.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "ok_actions.#", "1"),
@@ -380,7 +342,7 @@ func TestAccCloudWatchCompositeAlarm_allActions(t *testing.T) {
 			{
 				Config: testAccCompositeAlarmConfig_basic(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "alarm_actions.#", "0"),
 					resource.TestCheckResourceAttr(resourceName, "insufficient_data_actions.#", "0"),
 					resource.TestCheckResourceAttr(resourceName, "ok_actions.#", "0"),
@@ -392,19 +354,19 @@ func TestAccCloudWatchCompositeAlarm_allActions(t *testing.T) {
 
 func TestAccCloudWatchCompositeAlarm_actionsSuppressor(t *testing.T) {
 	ctx := acctest.Context(t)
-	rName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	rName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 	resourceName := "aws_cloudwatch_composite_alarm.test"
 
-	resource.ParallelTest(t, resource.TestCase{
+	acctest.ParallelTest(ctx, t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(ctx, t) },
-		ErrorCheck:               acctest.ErrorCheck(t, cloudwatch.EndpointsID),
+		ErrorCheck:               acctest.ErrorCheck(t, names.CloudWatchServiceID),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx),
+		CheckDestroy:             testAccCheckCompositeAlarmDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccCompositeAlarmConfig_actionSuppressor(rName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckCompositeAlarmExists(ctx, resourceName),
+					testAccCheckCompositeAlarmExists(ctx, t, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "actions_suppressor.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "actions_suppressor.0.alarm", fmt.Sprintf("%[1]s-0", rName)),
 					resource.TestCheckResourceAttr(resourceName, "actions_suppressor.0.extension_period", "10"),
@@ -420,9 +382,9 @@ func TestAccCloudWatchCompositeAlarm_actionsSuppressor(t *testing.T) {
 	})
 }
 
-func testAccCheckCompositeAlarmDestroy(ctx context.Context) resource.TestCheckFunc {
+func testAccCheckCompositeAlarmDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
-		conn := acctest.Provider.Meta().(*conns.AWSClient).CloudWatchConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).CloudWatchClient(ctx)
 
 		for _, rs := range s.RootModule().Resources {
 			if rs.Type != "aws_cloudwatch_composite_alarm" {
@@ -431,7 +393,7 @@ func testAccCheckCompositeAlarmDestroy(ctx context.Context) resource.TestCheckFu
 
 			_, err := tfcloudwatch.FindCompositeAlarmByName(ctx, conn, rs.Primary.ID)
 
-			if tfresource.NotFound(err) {
+			if retry.NotFound(err) {
 				continue
 			}
 
@@ -446,18 +408,14 @@ func testAccCheckCompositeAlarmDestroy(ctx context.Context) resource.TestCheckFu
 	}
 }
 
-func testAccCheckCompositeAlarmExists(ctx context.Context, n string) resource.TestCheckFunc {
+func testAccCheckCompositeAlarmExists(ctx context.Context, t *testing.T, n string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		rs, ok := s.RootModule().Resources[n]
 		if !ok {
 			return fmt.Errorf("Not found: %s", n)
 		}
 
-		if rs.Primary.ID == "" {
-			return fmt.Errorf("No CloudWatch Composite Alarm ID is set")
-		}
-
-		conn := acctest.Provider.Meta().(*conns.AWSClient).CloudWatchConn(ctx)
+		conn := acctest.ProviderMeta(ctx, t).CloudWatchClient(ctx)
 
 		_, err := tfcloudwatch.FindCompositeAlarmByName(ctx, conn, rs.Primary.ID)
 
@@ -493,33 +451,6 @@ resource "aws_cloudwatch_composite_alarm" "test" {
   alarm_rule = join(" OR ", formatlist("ALARM(%%s)", aws_cloudwatch_metric_alarm.test[*].alarm_name))
 }
 `, rName))
-}
-
-func testAccCompositeAlarmConfig_tags1(rName, tagKey1, tagValue1 string) string {
-	return acctest.ConfigCompose(testAccCompositeAlarmConfig_base(rName), fmt.Sprintf(`
-resource "aws_cloudwatch_composite_alarm" "test" {
-  alarm_name = %[1]q
-  alarm_rule = join(" OR ", formatlist("ALARM(%%s)", aws_cloudwatch_metric_alarm.test[*].alarm_name))
-
-  tags = {
-    %[2]q = %[3]q
-  }
-}
-`, rName, tagKey1, tagValue1))
-}
-
-func testAccCompositeAlarmConfig_tags2(rName, tagKey1, tagValue1, tagKey2, tagValue2 string) string {
-	return acctest.ConfigCompose(testAccCompositeAlarmConfig_base(rName), fmt.Sprintf(`
-resource "aws_cloudwatch_composite_alarm" "test" {
-  alarm_name = %[1]q
-  alarm_rule = join(" OR ", formatlist("ALARM(%%s)", aws_cloudwatch_metric_alarm.test[*].alarm_name))
-
-  tags = {
-    %[2]q = %[3]q
-    %[4]q = %[5]q
-  }
-}
-`, rName, tagKey1, tagValue1, tagKey2, tagValue2))
 }
 
 func testAccCompositeAlarmConfig_actionsEnabled(rName string, enabled bool) string {

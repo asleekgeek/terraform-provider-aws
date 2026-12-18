@@ -1,3 +1,7 @@
+/*
+ * Copyright IBM Corp. 2014, 2026
+ */
+
 import jetbrains.buildServer.configs.kotlin.AbsoluteId
 import jetbrains.buildServer.configs.kotlin.BuildSteps
 import jetbrains.buildServer.configs.kotlin.BuildType
@@ -16,6 +20,8 @@ data class ServiceSpec(
     val vpcLock: Boolean = false,
     val parallelismOverride: Int? = null,
     val regionOverride: String? = null,
+    val splitPackageRealPackage: String? = null,
+    val excludePattern: String? = null,
 )
 
 data class Notifier(
@@ -24,7 +30,7 @@ data class Notifier(
 )
 
 class Service(name: String, spec: ServiceSpec) {
-    val packageName = name
+    private var packageName = name
     val spec = spec
 
     fun buildType(notifier: Notifier?): BuildType {
@@ -53,10 +59,19 @@ class Service(name: String, spec: ServiceSpec) {
                     text("env.AWS_DEFAULT_REGION", spec.regionOverride, display = ParameterDisplay.HIDDEN)
                 }
             }
+            if (spec.excludePattern != null) {
+                params {
+                    text("TEST_EXCLUDE_PATTERN", spec.excludePattern, display = ParameterDisplay.HIDDEN)
+                }
+            }
+            if (spec.splitPackageRealPackage != null) {
+                packageName = spec.splitPackageRealPackage
+            }
 
             val serviceDir = "./internal/service/$packageName"
             steps {
                 ConfigureGoEnv()
+                InstallTerraform()
                 script {
                     name = "Compile Test Binary"
                     workingDir = serviceDir
@@ -122,5 +137,12 @@ fun BuildSteps.ConfigureGoEnv() {
     step(ScriptBuildStep {
         name = "Configure GOENV"
         scriptContent = File("./scripts/configure_goenv.sh").readText()
+    })
+}
+
+fun BuildSteps.InstallTerraform() {
+    step(ScriptBuildStep {
+        name = "Install Terraform"
+        scriptContent = File("./scripts/install_terraform.sh").readText()
     })
 }

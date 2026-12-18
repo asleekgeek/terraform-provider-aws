@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
 package lightsail_test
@@ -12,37 +12,41 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/lightsail"
 	"github.com/aws/aws-sdk-go-v2/service/lightsail/types"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-provider-aws/internal/acctest"
-	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	"github.com/hashicorp/terraform-provider-aws/internal/create"
+	tfsync "github.com/hashicorp/terraform-provider-aws/internal/experimental/sync"
+	"github.com/hashicorp/terraform-provider-aws/internal/retry"
 	tflightsail "github.com/hashicorp/terraform-provider-aws/internal/service/lightsail"
-	"github.com/hashicorp/terraform-provider-aws/internal/tfresource"
 	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-func TestAccLightsailDomainEntry_basic(t *testing.T) {
+func testAccDomainEntry_basic(t *testing.T, semaphore tfsync.Semaphore) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_lightsail_domain_entry.test"
-	domainName := acctest.RandomDomainName()
-	domainEntryName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	domainName := acctest.RandomDomainName(t)
+	domainEntryName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { acctest.PreCheck(ctx, t); acctest.PreCheckRegion(t, string(types.RegionNameUsEast1)) },
+	acctest.ParallelTest(ctx, t, resource.TestCase{
+		PreCheck: func() {
+			testAccPreCheckLightsailSynchronize(t, semaphore)
+			acctest.PreCheck(ctx, t)
+			acctest.PreCheckRegion(t, string(types.RegionNameUsEast1))
+		},
 		ErrorCheck:               acctest.ErrorCheck(t, strings.ToLower(lightsail.ServiceID)),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckDomainEntryDestroy(ctx),
+		CheckDestroy:             testAccCheckDomainEntryDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDomainEntryConfig_basic(domainName, domainEntryName),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckDomainEntryExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "domain_name", domainName),
-					resource.TestCheckResourceAttr(resourceName, "name", domainEntryName),
-					resource.TestCheckResourceAttr(resourceName, "target", "127.0.0.1"),
-					resource.TestCheckResourceAttr(resourceName, "type", "A"),
+					testAccCheckDomainEntryExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDomainName, domainName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, domainEntryName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrTarget, "127.0.0.1"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "A"),
 				),
 			},
 			{
@@ -57,32 +61,36 @@ func TestAccLightsailDomainEntry_basic(t *testing.T) {
 				ImportState:       true,
 				ImportStateIdFunc: testAccDomainEntryStateLegacyIdFunc(resourceName),
 				ImportStateVerify: true,
-				Check:             resource.TestCheckResourceAttr(resourceName, "id", fmt.Sprintf("%s,%s,%s,%s", domainEntryName, domainName, "A", "127.0.0.1")),
+				Check:             resource.TestCheckResourceAttr(resourceName, names.AttrID, fmt.Sprintf("%s,%s,%s,%s", domainEntryName, domainName, "A", "127.0.0.1")),
 			},
 		},
 	})
 }
 
-func TestAccLightsailDomainEntry_underscore(t *testing.T) {
+func testAccDomainEntry_underscore(t *testing.T, semaphore tfsync.Semaphore) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_lightsail_domain_entry.test"
-	domainName := acctest.RandomDomainName()
-	domainEntryName := "_" + sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	domainName := acctest.RandomDomainName(t)
+	domainEntryName := "_" + acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { acctest.PreCheck(ctx, t); acctest.PreCheckRegion(t, string(types.RegionNameUsEast1)) },
+	acctest.ParallelTest(ctx, t, resource.TestCase{
+		PreCheck: func() {
+			testAccPreCheckLightsailSynchronize(t, semaphore)
+			acctest.PreCheck(ctx, t)
+			acctest.PreCheckRegion(t, string(types.RegionNameUsEast1))
+		},
 		ErrorCheck:               acctest.ErrorCheck(t, strings.ToLower(lightsail.ServiceID)),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckDomainEntryDestroy(ctx),
+		CheckDestroy:             testAccCheckDomainEntryDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDomainEntryConfig_basic(domainName, domainEntryName),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckDomainEntryExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "domain_name", domainName),
-					resource.TestCheckResourceAttr(resourceName, "name", domainEntryName),
-					resource.TestCheckResourceAttr(resourceName, "target", "127.0.0.1"),
-					resource.TestCheckResourceAttr(resourceName, "type", "A"),
+					testAccCheckDomainEntryExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDomainName, domainName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, domainEntryName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrTarget, "127.0.0.1"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "A"),
 				),
 			},
 			{
@@ -97,32 +105,36 @@ func TestAccLightsailDomainEntry_underscore(t *testing.T) {
 				ImportState:       true,
 				ImportStateIdFunc: testAccDomainEntryStateLegacyIdFunc(resourceName),
 				ImportStateVerify: true,
-				Check:             resource.TestCheckResourceAttr(resourceName, "id", fmt.Sprintf("%s,%s,%s,%s", domainEntryName, domainName, "A", "127.0.0.1")),
+				Check:             resource.TestCheckResourceAttr(resourceName, names.AttrID, fmt.Sprintf("%s,%s,%s,%s", domainEntryName, domainName, "A", "127.0.0.1")),
 			},
 		},
 	})
 }
 
-func TestAccLightsailDomainEntry_apex(t *testing.T) {
+func testAccDomainEntry_apex(t *testing.T, semaphore tfsync.Semaphore) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_lightsail_domain_entry.test"
-	domainName := acctest.RandomDomainName()
+	domainName := acctest.RandomDomainName(t)
 	domainEntryName := ""
 
-	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { acctest.PreCheck(ctx, t); acctest.PreCheckRegion(t, string(types.RegionNameUsEast1)) },
+	acctest.ParallelTest(ctx, t, resource.TestCase{
+		PreCheck: func() {
+			testAccPreCheckLightsailSynchronize(t, semaphore)
+			acctest.PreCheck(ctx, t)
+			acctest.PreCheckRegion(t, string(types.RegionNameUsEast1))
+		},
 		ErrorCheck:               acctest.ErrorCheck(t, strings.ToLower(lightsail.ServiceID)),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckDomainEntryDestroy(ctx),
+		CheckDestroy:             testAccCheckDomainEntryDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDomainEntryConfig_basic(domainName, domainEntryName),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckDomainEntryExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "domain_name", domainName),
-					resource.TestCheckResourceAttr(resourceName, "name", domainEntryName),
-					resource.TestCheckResourceAttr(resourceName, "target", "127.0.0.1"),
-					resource.TestCheckResourceAttr(resourceName, "type", "A"),
+					testAccCheckDomainEntryExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDomainName, domainName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, domainEntryName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrTarget, "127.0.0.1"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "A"),
 				),
 			},
 			{
@@ -137,56 +149,72 @@ func TestAccLightsailDomainEntry_apex(t *testing.T) {
 				ImportState:       true,
 				ImportStateIdFunc: testAccDomainEntryStateLegacyIdFunc(resourceName),
 				ImportStateVerify: true,
-				Check:             resource.TestCheckResourceAttr(resourceName, "id", fmt.Sprintf("%s,%s,%s,%s", domainEntryName, domainName, "A", "127.0.0.1")),
+				Check:             resource.TestCheckResourceAttr(resourceName, names.AttrID, fmt.Sprintf("%s,%s,%s,%s", domainEntryName, domainName, "A", "127.0.0.1")),
 			},
 		},
 	})
 }
 
-func TestAccLightsailDomainEntry_disappears(t *testing.T) {
+func testAccDomainEntry_disappears(t *testing.T, semaphore tfsync.Semaphore) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_lightsail_domain_entry.test"
-	domainName := acctest.RandomDomainName()
-	domainEntryName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	domainName := acctest.RandomDomainName(t)
+	domainEntryName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { acctest.PreCheck(ctx, t); acctest.PreCheckRegion(t, string(types.RegionNameUsEast1)) },
+	acctest.ParallelTest(ctx, t, resource.TestCase{
+		PreCheck: func() {
+			testAccPreCheckLightsailSynchronize(t, semaphore)
+			acctest.PreCheck(ctx, t)
+			acctest.PreCheckRegion(t, string(types.RegionNameUsEast1))
+		},
 		ErrorCheck:               acctest.ErrorCheck(t, strings.ToLower(lightsail.ServiceID)),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckDomainEntryDestroy(ctx),
+		CheckDestroy:             testAccCheckDomainEntryDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDomainEntryConfig_basic(domainName, domainEntryName),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckDomainEntryExists(ctx, resourceName),
-					acctest.CheckResourceDisappears(ctx, acctest.Provider, tflightsail.ResourceDomainEntry(), resourceName),
+					testAccCheckDomainEntryExists(ctx, t, resourceName),
+					acctest.CheckSDKResourceDisappears(ctx, t, tflightsail.ResourceDomainEntry(), resourceName),
 				),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
 				ExpectNonEmptyPlan: true,
 			},
 		},
 	})
 }
 
-func TestAccLightsailDomainEntry_typeAAAA(t *testing.T) {
+func testAccDomainEntry_typeAAAA(t *testing.T, semaphore tfsync.Semaphore) {
 	ctx := acctest.Context(t)
 	resourceName := "aws_lightsail_domain_entry.test"
-	domainName := acctest.RandomDomainName()
-	domainEntryName := sdkacctest.RandomWithPrefix(acctest.ResourcePrefix)
+	domainName := acctest.RandomDomainName(t)
+	domainEntryName := acctest.RandomWithPrefix(t, acctest.ResourcePrefix)
 
-	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { acctest.PreCheck(ctx, t); acctest.PreCheckRegion(t, string(types.RegionNameUsEast1)) },
+	acctest.ParallelTest(ctx, t, resource.TestCase{
+		PreCheck: func() {
+			testAccPreCheckLightsailSynchronize(t, semaphore)
+			acctest.PreCheck(ctx, t)
+			acctest.PreCheckRegion(t, string(types.RegionNameUsEast1))
+		},
 		ErrorCheck:               acctest.ErrorCheck(t, strings.ToLower(lightsail.ServiceID)),
 		ProtoV5ProviderFactories: acctest.ProtoV5ProviderFactories,
-		CheckDestroy:             testAccCheckDomainEntryDestroy(ctx),
+		CheckDestroy:             testAccCheckDomainEntryDestroy(ctx, t),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDomainEntryConfig_typeAAAA(domainName, domainEntryName),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					testAccCheckDomainEntryExists(ctx, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "domain_name", domainName),
-					resource.TestCheckResourceAttr(resourceName, "name", domainEntryName),
-					resource.TestCheckResourceAttr(resourceName, "target", "::1"),
-					resource.TestCheckResourceAttr(resourceName, "type", "AAAA"),
+					testAccCheckDomainEntryExists(ctx, t, resourceName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrDomainName, domainName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrName, domainEntryName),
+					resource.TestCheckResourceAttr(resourceName, names.AttrTarget, "::1"),
+					resource.TestCheckResourceAttr(resourceName, names.AttrType, "AAAA"),
 				),
 			},
 			{
@@ -201,13 +229,13 @@ func TestAccLightsailDomainEntry_typeAAAA(t *testing.T) {
 				ImportState:       true,
 				ImportStateIdFunc: testAccDomainEntryStateLegacyIdFunc(resourceName),
 				ImportStateVerify: true,
-				Check:             resource.TestCheckResourceAttr(resourceName, "id", fmt.Sprintf("%s,%s,%s,%s", domainEntryName, domainName, "AAAA", "::1")),
+				Check:             resource.TestCheckResourceAttr(resourceName, names.AttrID, fmt.Sprintf("%s,%s,%s,%s", domainEntryName, domainName, "AAAA", "::1")),
 			},
 		},
 	})
 }
 
-func testAccCheckDomainEntryExists(ctx context.Context, n string) resource.TestCheckFunc {
+func testAccCheckDomainEntryExists(ctx context.Context, t *testing.T, n string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		rs, ok := s.RootModule().Resources[n]
 
@@ -219,7 +247,7 @@ func testAccCheckDomainEntryExists(ctx context.Context, n string) resource.TestC
 			return errors.New("No Lightsail Domain Entry ID is set")
 		}
 
-		conn := acctest.Provider.Meta().(*conns.AWSClient).LightsailClient(ctx)
+		conn := acctest.ProviderMeta(ctx, t).LightsailClient(ctx)
 
 		resp, err := tflightsail.FindDomainEntryById(ctx, conn, rs.Primary.ID)
 
@@ -235,18 +263,18 @@ func testAccCheckDomainEntryExists(ctx context.Context, n string) resource.TestC
 	}
 }
 
-func testAccCheckDomainEntryDestroy(ctx context.Context) resource.TestCheckFunc {
+func testAccCheckDomainEntryDestroy(ctx context.Context, t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		for _, rs := range s.RootModule().Resources {
 			if rs.Type != "aws_lightsail_domain_entry" {
 				continue
 			}
 
-			conn := acctest.Provider.Meta().(*conns.AWSClient).LightsailClient(ctx)
+			conn := acctest.ProviderMeta(ctx, t).LightsailClient(ctx)
 
 			_, err := tflightsail.FindDomainEntryById(ctx, conn, rs.Primary.ID)
 
-			if tfresource.NotFound(err) {
+			if retry.NotFound(err) {
 				continue
 			}
 
@@ -298,6 +326,6 @@ func testAccDomainEntryStateLegacyIdFunc(resourceName string) resource.ImportSta
 			return "", fmt.Errorf("Not found: %s", resourceName)
 		}
 
-		return fmt.Sprintf("%s_%s_%s_%s", rs.Primary.Attributes["name"], rs.Primary.Attributes["domain_name"], rs.Primary.Attributes["type"], rs.Primary.Attributes["target"]), nil
+		return fmt.Sprintf("%s_%s_%s_%s", rs.Primary.Attributes[names.AttrName], rs.Primary.Attributes[names.AttrDomainName], rs.Primary.Attributes[names.AttrType], rs.Primary.Attributes[names.AttrTarget]), nil
 	}
 }

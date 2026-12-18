@@ -39,10 +39,11 @@ The following arguments are required:
 
 The following arguments are optional:
 
-* `alternate_identifier` (Optional) A unique identifier for a user or group that is not the primary identifier. Conflicts with `user_id`. Detailed below.
+* `region` - (Optional) Region where this resource will be [managed](https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints). Defaults to the Region set in the [provider configuration](https://registry.terraform.io/providers/hashicorp/aws/latest/docs#aws-configuration-reference).
+* `alternate_identifier` (Optional) A unique identifier for a user or group that is not the primary identifier. Conflicts with `user_id` and `filter`. Detailed below.
 * `user_id` - (Optional) The identifier for a user in the Identity Store.
 
--> Exactly one of the above arguments must be provided.
+-> Exactly one of the above arguments must be provided. Passing both `filter` and `user_id` is allowed for backwards compatibility.
 
 ### `alternate_identifier` Configuration Block
 
@@ -107,4 +108,5 @@ This data source exports the following attributes in addition to the arguments a
 * `timezone` - The user's time zone.
 * `title` - The user's title.
 * `user_name` - User's user name value.
+* `user_status` - The current status of the user account.
 * `user_type` - The user type.

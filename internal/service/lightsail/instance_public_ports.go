@@ -1,102 +1,106 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
+
+// DONOTCOPY: Copying old resources spreads bad habits. Use skaff instead.
 
 package lightsail
 
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/lightsail"
 	"github.com/aws/aws-sdk-go-v2/service/lightsail/types"
-	multierror "github.com/hashicorp/go-multierror"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	"github.com/hashicorp/terraform-provider-aws/internal/create"
+	"github.com/hashicorp/terraform-provider-aws/internal/errs"
 	"github.com/hashicorp/terraform-provider-aws/internal/errs/sdkdiag"
 	"github.com/hashicorp/terraform-provider-aws/internal/flex"
 	"github.com/hashicorp/terraform-provider-aws/internal/verify"
+	"github.com/hashicorp/terraform-provider-aws/names"
 )
 
-// @SDKResource("aws_lightsail_instance_public_ports")
+// @SDKResource("aws_lightsail_instance_public_ports", name="Instance Public Ports")
 func ResourceInstancePublicPorts() *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: resourceInstancePublicPortsCreate,
 		ReadWithoutTimeout:   resourceInstancePublicPortsRead,
 		DeleteWithoutTimeout: resourceInstancePublicPortsDelete,
 
-		Schema: map[string]*schema.Schema{
-			"instance_name": {
-				Type:     schema.TypeString,
-				Required: true,
-				ForceNew: true,
-			},
-			"port_info": {
-				Type:     schema.TypeSet,
-				Required: true,
-				ForceNew: true,
-				MinItems: 1,
-				Elem: &schema.Resource{
-					Schema: map[string]*schema.Schema{
-						"cidrs": {
-							Type:     schema.TypeSet,
-							Optional: true,
-							Computed: true,
-							// Default:  []string{"0.0.0.0/0"},
-							Elem: &schema.Schema{
+		SchemaFunc: func() map[string]*schema.Schema {
+			return map[string]*schema.Schema{
+				"instance_name": {
+					Type:     schema.TypeString,
+					Required: true,
+					ForceNew: true,
+				},
+				"port_info": {
+					Type:     schema.TypeSet,
+					Required: true,
+					ForceNew: true,
+					MinItems: 1,
+					Elem: &schema.Resource{
+						Schema: map[string]*schema.Schema{
+							"cidrs": {
+								Type:     schema.TypeSet,
+								Optional: true,
+								Computed: true,
+								Elem: &schema.Schema{
+									Type:         schema.TypeString,
+									ValidateFunc: verify.ValidCIDRNetworkAddress,
+								},
+							},
+							"cidr_list_aliases": {
+								Type:     schema.TypeSet,
+								Optional: true,
+								Computed: true,
+								Elem: &schema.Schema{
+									Type: schema.TypeString,
+								},
+							},
+							"from_port": {
+								Type:         schema.TypeInt,
+								Required:     true,
+								ForceNew:     true,
+								ValidateFunc: validation.IntBetween(-1, 65535),
+							},
+							"ipv6_cidrs": {
+								Type:     schema.TypeSet,
+								Optional: true,
+								Computed: true,
+								Elem: &schema.Schema{
+									Type:         schema.TypeString,
+									ValidateFunc: verify.ValidCIDRNetworkAddress,
+								},
+							},
+							names.AttrProtocol: {
 								Type:         schema.TypeString,
-								ValidateFunc: verify.ValidCIDRNetworkAddress,
+								Required:     true,
+								ForceNew:     true,
+								ValidateFunc: validation.StringInSlice(flattenNetworkProtocolValues(types.NetworkProtocol("").Values()), false),
 							},
-						},
-						"cidr_list_aliases": {
-							Type:     schema.TypeSet,
-							Optional: true,
-							Computed: true,
-							Elem: &schema.Schema{
-								Type: schema.TypeString,
+							"to_port": {
+								Type:         schema.TypeInt,
+								Required:     true,
+								ForceNew:     true,
+								ValidateFunc: validation.IntBetween(-1, 65535),
 							},
-						},
-						"from_port": {
-							Type:         schema.TypeInt,
-							Required:     true,
-							ForceNew:     true,
-							ValidateFunc: validation.IntBetween(0, 65535),
-						},
-						"ipv6_cidrs": {
-							Type:     schema.TypeSet,
-							Optional: true,
-							Computed: true,
-							// Default:  []string{"::/0"},
-							Elem: &schema.Schema{
-								Type:         schema.TypeString,
-								ValidateFunc: verify.ValidCIDRNetworkAddress,
-							},
-						},
-						"protocol": {
-							Type:         schema.TypeString,
-							Required:     true,
-							ForceNew:     true,
-							ValidateFunc: validation.StringInSlice(flattenNetworkProtocolValues(types.NetworkProtocol("").Values()), false),
-						},
-						"to_port": {
-							Type:         schema.TypeInt,
-							Required:     true,
-							ForceNew:     true,
-							ValidateFunc: validation.IntBetween(0, 65535),
 						},
 					},
 				},
-			},
+			}
 		},
 	}
 }
 
-func resourceInstancePublicPortsCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceInstancePublicPortsCreate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
 	conn := meta.(*conns.AWSClient).LightsailClient(ctx)
 
@@ -118,7 +122,7 @@ func resourceInstancePublicPortsCreate(ctx context.Context, d *schema.ResourceDa
 
 	var buffer bytes.Buffer
 	for _, portInfo := range portInfos {
-		buffer.WriteString(fmt.Sprintf("%s-%d-%d\n", string(portInfo.Protocol), int64(portInfo.FromPort), int64(portInfo.ToPort)))
+		fmt.Fprintf(&buffer, "%s-%d-%d\n", string(portInfo.Protocol), int64(portInfo.FromPort), int64(portInfo.ToPort))
 	}
 
 	d.SetId(fmt.Sprintf("%s-%d", d.Get("instance_name").(string), create.StringHashcode(buffer.String())))
@@ -126,7 +130,7 @@ func resourceInstancePublicPortsCreate(ctx context.Context, d *schema.ResourceDa
 	return append(diags, resourceInstancePublicPortsRead(ctx, d, meta)...)
 }
 
-func resourceInstancePublicPortsRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceInstancePublicPortsRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
 	conn := meta.(*conns.AWSClient).LightsailClient(ctx)
 
@@ -159,11 +163,10 @@ func resourceInstancePublicPortsRead(ctx context.Context, d *schema.ResourceData
 	return diags
 }
 
-func resourceInstancePublicPortsDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func resourceInstancePublicPortsDelete(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
 	conn := meta.(*conns.AWSClient).LightsailClient(ctx)
-
-	var err *multierror.Error
+	var closeErrs []error
 
 	var portInfos []types.PortInfo
 	if v, ok := d.GetOk("port_info"); ok && v.(*schema.Set).Len() > 0 {
@@ -171,32 +174,32 @@ func resourceInstancePublicPortsDelete(ctx context.Context, d *schema.ResourceDa
 	}
 
 	for _, portInfo := range portInfos {
-		_, portError := conn.CloseInstancePublicPorts(ctx, &lightsail.CloseInstancePublicPortsInput{
+		_, err := conn.CloseInstancePublicPorts(ctx, &lightsail.CloseInstancePublicPortsInput{
 			InstanceName: aws.String(d.Get("instance_name").(string)),
 			PortInfo:     &portInfo,
 		})
 
-		if portError != nil {
-			err = multierror.Append(err, portError)
+		if errs.IsA[*types.NotFoundException](err) {
+			continue
+		}
+
+		if err != nil {
+			closeErrs = append(closeErrs, err)
 		}
 	}
 
-	if err != nil {
+	if err := errors.Join(closeErrs...); err != nil {
 		return sdkdiag.AppendErrorf(diags, "unable to close public ports for instance %s: %s", d.Get("instance_name").(string), err)
 	}
 
 	return diags
 }
 
-func expandPortInfo(tfMap map[string]interface{}) types.PortInfo {
-	// if tfMap == nil {
-	// 	return nil
-	// }
-
+func expandPortInfo(tfMap map[string]any) types.PortInfo {
 	apiObject := types.PortInfo{
 		FromPort: int32(tfMap["from_port"].(int)),
 		ToPort:   int32(tfMap["to_port"].(int)),
-		Protocol: types.NetworkProtocol(tfMap["protocol"].(string)),
+		Protocol: types.NetworkProtocol(tfMap[names.AttrProtocol].(string)),
 	}
 
 	if v, ok := tfMap["cidrs"].(*schema.Set); ok && v.Len() > 0 {
@@ -214,7 +217,7 @@ func expandPortInfo(tfMap map[string]interface{}) types.PortInfo {
 	return apiObject
 }
 
-func expandPortInfos(tfList []interface{}) []types.PortInfo {
+func expandPortInfos(tfList []any) []types.PortInfo {
 	if len(tfList) == 0 {
 		return nil
 	}
@@ -222,7 +225,7 @@ func expandPortInfos(tfList []interface{}) []types.PortInfo {
 	var apiObjects []types.PortInfo
 
 	for _, tfMapRaw := range tfList {
-		tfMap, ok := tfMapRaw.(map[string]interface{})
+		tfMap, ok := tfMapRaw.(map[string]any)
 
 		if !ok {
 			continue
@@ -236,16 +239,12 @@ func expandPortInfos(tfList []interface{}) []types.PortInfo {
 	return apiObjects
 }
 
-func flattenInstancePortState(apiObject types.InstancePortState) map[string]interface{} {
-	// if apiObject == (types.InstancePortState{}) {
-	// 	return nil
-	// }
-
-	tfMap := map[string]interface{}{}
+func flattenInstancePortState(apiObject types.InstancePortState) map[string]any {
+	tfMap := map[string]any{}
 
 	tfMap["from_port"] = int(apiObject.FromPort)
 	tfMap["to_port"] = int(apiObject.ToPort)
-	tfMap["protocol"] = string(apiObject.Protocol)
+	tfMap[names.AttrProtocol] = string(apiObject.Protocol)
 
 	if v := apiObject.Cidrs; v != nil {
 		tfMap["cidrs"] = v
@@ -262,18 +261,14 @@ func flattenInstancePortState(apiObject types.InstancePortState) map[string]inte
 	return tfMap
 }
 
-func flattenInstancePortStates(apiObjects []types.InstancePortState) []interface{} {
+func flattenInstancePortStates(apiObjects []types.InstancePortState) []any {
 	if len(apiObjects) == 0 {
 		return nil
 	}
 
-	var tfList []interface{}
+	var tfList []any
 
 	for _, apiObject := range apiObjects {
-		// if apiObject == nil {
-		// 	continue
-		// }
-
 		tfList = append(tfList, flattenInstancePortState(apiObject))
 	}
 

@@ -1,74 +1,50 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
-
-//go:build sweep
-// +build sweep
 
 package ram
 
 import (
-	"fmt"
-	"log"
+	"context"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/ram"
-	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ram"
+	awstypes "github.com/aws/aws-sdk-go-v2/service/ram/types"
+	"github.com/hashicorp/terraform-provider-aws/internal/conns"
 	"github.com/hashicorp/terraform-provider-aws/internal/sweep"
+	"github.com/hashicorp/terraform-provider-aws/internal/sweep/awsv2"
 )
 
-func init() {
-	resource.AddTestSweepers("aws_ram_resource_share", &resource.Sweeper{
-		Name: "aws_ram_resource_share",
-		F:    sweepResourceShares,
-	})
+func RegisterSweepers() {
+	awsv2.Register("aws_ram_resource_share", sweepResourceShares)
 }
 
-func sweepResourceShares(region string) error {
-	ctx := sweep.Context(region)
-	client, err := sweep.SharedRegionalSweepClient(ctx, region)
-	if err != nil {
-		return fmt.Errorf("error getting client: %s", err)
-	}
-	conn := client.RAMConn(ctx)
-	input := &ram.GetResourceSharesInput{
-		ResourceOwner: aws.String(ram.ResourceOwnerSelf),
+func sweepResourceShares(ctx context.Context, client *conns.AWSClient) ([]sweep.Sweepable, error) {
+	conn := client.RAMClient(ctx)
+	input := ram.GetResourceSharesInput{
+		ResourceOwner: awstypes.ResourceOwnerSelf,
 	}
 	sweepResources := make([]sweep.Sweepable, 0)
 
-	err = conn.GetResourceSharesPagesWithContext(ctx, input, func(page *ram.GetResourceSharesOutput, lastPage bool) bool {
-		if page == nil {
-			return !lastPage
+	pages := ram.NewGetResourceSharesPaginator(conn, &input)
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+
+		if err != nil {
+			return nil, err
 		}
 
 		for _, v := range page.ResourceShares {
-			if aws.StringValue(v.Status) == ram.ResourceShareStatusDeleted {
+			if v.Status == awstypes.ResourceShareStatusDeleted {
 				continue
 			}
 
-			r := ResourceResourceShare()
+			r := resourceResourceShare()
 			d := r.Data(nil)
-			d.SetId(aws.StringValue(v.ResourceShareArn))
+			d.SetId(aws.ToString(v.ResourceShareArn))
 
 			sweepResources = append(sweepResources, sweep.NewSweepResource(r, d, client))
 		}
-
-		return !lastPage
-	})
-
-	if sweep.SkipSweepError(err) {
-		log.Printf("[WARN] Skipping RAM Resource Share sweep for %s: %s", region, err)
-		return nil
 	}
 
-	if err != nil {
-		return fmt.Errorf("error listing RAM Resource Shares (%s): %w", region, err)
-	}
-
-	err = sweep.SweepOrchestrator(ctx, sweepResources)
-
-	if err != nil {
-		return fmt.Errorf("error sweeping RAM Resource Shares (%s): %w", region, err)
-	}
-
-	return nil
+	return sweepResources, nil
 }
